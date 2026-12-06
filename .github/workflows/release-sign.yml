@@ -1,0 +1,151 @@
+name: Release Sign
+
+# InfraMesh Console Image 서명(Phase 6 - D43 / R17 / R22 / R23 / R26). 수동 실행, main에서만. 서명만 한다 - Tag / Release 쓰기 없음.
+#   verify  Private 읽기 전용 App Token(Private 소스 저장소 한정, Contents / Actions read)으로 Docker Build 증거를 재검증하고
+#           Registry Digest를 다시 확인한다. id-token / Registry 쓰기 없음. 출력은 Version + Digest 3개(형식 검사)뿐.
+#   sign    id-token: write + 별도 Signature Package 쓰기(D51 - 운영 Image Package 쓰기 권한 없음). App Token / Secret / Private 코드 없음.
+#           (prepare_signature_repository일 때만) 서명 저장소 준비 - Marker Tag Push만, 서명 / OIDC 없음(R33) →
+#           실행 조건 = 승인 정책 확인 → Digest 재검증 → 서명 상태(VALID / NONE / INVALID / UNKNOWN) → NONE만, approve_new_signatures일 때만 대상별 1회 서명 →
+#           서명 3개 재검증. 자동 재시도 / 재서명 없음, 기존 서명 삭제 · 덮어쓰기 없음.
+# 실행 코드는 이 저장소의 .github/release-sign뿐이다(Private 소스 저장소의 검증 Script 복사본 - Private 저장소 코드를 받아 실행하지 않는다, D49).
+# 이 Run의 Log / Summary는 공개다 - Script는 허용된 줄(상태 / Digest / Version / 고정 오류 문장)만 출력한다.
+# Private 저장소 식별자는 이 파일에 쓰지 않는다(D26 / R30): Environment Secret RELEASE_VERIFY_SOURCE_REPO(owner/name)와
+# RELEASE_VERIFY_SOURCE_REPO_NAME(name)으로만 받는다 - Log에서 Mask된다.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Image version without v (e.g. 0.4.0)"
+        required: true
+        type: string
+      approve_new_signatures:
+        description: "Create missing signatures (each = new Fulcio certificate in CT + new Rekor entry, permanent)"
+        required: false
+        type: boolean
+        default: false
+      prepare_signature_repository:
+        description: "Create / check the signature package marker first (registry write only - no signature, no OIDC token)"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+# 같은 Digest의 동시 서명 방지(Referrers Tag Schema 목록 갱신은 읽고-쓰기라 동시 쓰기 시 항목이 사라질 수 있다).
+concurrency:
+  group: release-sign
+  cancel-in-progress: false
+
+env:
+  POLICY: .github/release-sign/signing-policy.json
+
+jobs:
+  verify:
+    name: Verify private build evidence
+    if: github.repository == 'InfraMeshLabs/infra-deploy' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # App Secret은 이 Environment에만 둔다(배포 Branch main, 필수 검토자). sign Job은 Environment를 쓰지 않는다 - OIDC Subject가
+    # ref 형식으로 고정되고(D47) sign Job이 App Secret에 닿지 않는다.
+    environment: release-verify
+    permissions:
+      contents: read     # Script Checkout
+      actions: read      # 이 저장소의 OIDC Subject 설정 조회(정책 일치 확인만)
+    outputs:
+      version: ${{ steps.out.outputs.version }}
+      index: ${{ steps.out.outputs.index }}
+      amd64: ${{ steps.out.outputs.amd64 }}
+      arm64: ${{ steps.out.outputs.arm64 }}
+    steps:
+      - name: Checkout signing scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-sign
+          sparse-checkout-cone-mode: false
+
+      - name: Check OIDC subject configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/release-sign/signature_gate.py oidc-config "$POLICY"
+
+      - name: Install crane
+        run: bash .github/release-sign/install-tools.sh crane
+
+      - name: Generate read-only GitHub App Token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.RELEASE_VERIFY_APP_ID }}
+          private-key: ${{ secrets.RELEASE_VERIFY_APP_PRIVATE_KEY }}
+          owner: InfraMeshLabs
+          repositories: ${{ secrets.RELEASE_VERIFY_SOURCE_REPO_NAME }}
+          permission-contents: read
+          permission-actions: read
+
+      - name: Verify docker build evidence
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SOURCE_REPO: ${{ secrets.RELEASE_VERIFY_SOURCE_REPO }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: python3 -I .github/release-sign/docker_evidence.py verify "$SOURCE_REPO" "$VERSION_INPUT" "$RUNNER_TEMP/targets.json"
+
+      - name: Verify registry digests
+        run: python3 -I .github/release-sign/signature_gate.py registry "$POLICY" "$RUNNER_TEMP/targets.json"
+
+      - name: Approved outputs
+        id: out
+        run: python3 -I .github/release-sign/signature_gate.py outputs "$RUNNER_TEMP/targets.json"
+
+  sign:
+    name: Sign image digests
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read     # Script Checkout
+      id-token: write    # Sigstore Keyless(Fulcio) - 이 Job만
+      packages: write    # 서명 저장 - Signature Package만(Image Package 쓰기 권한은 받지 않는다, D51 / R27). 설정은 사용자(§11.12)
+    steps:
+      - name: Checkout signing scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-sign
+          sparse-checkout-cone-mode: false
+
+      - name: Install crane and cosign
+        run: bash .github/release-sign/install-tools.sh crane cosign
+
+      # verify Job 출력도 다시 형식 검사한다(Digest 3개, 서로 다름, Platform 정확히 둘). Registry Byte는 sign 안에서 다시 확인한다.
+      - name: Rebuild targets from verified outputs
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          INDEX_DIGEST: ${{ needs.verify.outputs.index }}
+          AMD64_DIGEST: ${{ needs.verify.outputs.amd64 }}
+          ARM64_DIGEST: ${{ needs.verify.outputs.arm64 }}
+        run: python3 -I .github/release-sign/signature_gate.py targets "$RUNNER_TEMP/targets.json"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # R33: Package 생성 / 쓰기 권한 확인을 Keyless 서명과 나눈다. 서명 상태 판정은 바꾸지 않는다(NONE만 서명 대상).
+      - name: Prepare signature repository
+        if: inputs.prepare_signature_repository
+        run: python3 -I .github/release-sign/signature_gate.py prepare "$POLICY"
+
+      - name: Sign missing signatures and verify all
+        env:
+          APPROVE: ${{ inputs.approve_new_signatures }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$APPROVE" = true ]; then args+=(--approve-new); fi
+          python3 -I .github/release-sign/signature_gate.py sign "$POLICY" "$RUNNER_TEMP/targets.json" "${args[@]}"

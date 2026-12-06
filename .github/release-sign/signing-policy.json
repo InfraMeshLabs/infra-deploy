@@ -1,0 +1,22 @@
+{
+  "schema": "signing-policy/2",
+  "note": "D47 / D51 / R26: the only identity allowed to sign infra-console images, and where signatures live. Every value is compared exactly (no regexp / prefix). Signatures are stored only in signatureRepository (COSIGN_REPOSITORY) - infra-deploy never writes the image repository. The OIDC subject API result is compared with oidcSubjectConfig and is never adopted automatically. Changing any value is a policy change: reviewed commit + user approval.",
+  "image": "ghcr.io/inframeshlabs/infra-console",
+  "signatureRepository": "ghcr.io/inframeshlabs/infra-console-signatures",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "owner": "InfraMeshLabs",
+  "ownerId": "298535386",
+  "repository": "InfraMeshLabs/infra-deploy",
+  "repositoryId": "1399110749",
+  "workflow": ".github/workflows/release-sign.yml",
+  "ref": "refs/heads/main",
+  "trigger": "workflow_dispatch",
+  "visibility": "public",
+  "runnerEnvironment": "github-hosted",
+  "environment": null,
+  "oidcSubjectConfig": {
+    "use_default": true,
+    "use_immutable_subject": true,
+    "sub_claim_prefix": "repo:InfraMeshLabs@298535386/infra-deploy@1399110749"
+  }
+}
