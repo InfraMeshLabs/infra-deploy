@@ -1,0 +1,4 @@
+# Workflow and release signing code ownership.
+# D65: Single-operator review and ownership record.
+# Code owner approval is not required for merging.
+/.github/ @koboolean
