@@ -1,0 +1,165 @@
+name: Release Sign Probe (Phase 6F)
+# 실행 이름 = 단계 + 승인 여부 - probe.py가 현재 실행 / 이력 검사에 쓴다(형식 밖 이름이 하나라도 있으면 멈춘다).
+run-name: release-sign-probe ${{ inputs.step }} approve=${{ inputs.approve_new_signatures }}
+
+# Phase 6F 실측(R40 ~ R44 / D67 ~ D72) - 합성 Image로 승인된 서명 Gate를 실제 GHCR / Sigstore에서 확인한다. 운영 Image / 운영 서명 저장소를 쓰지 않는다.
+#   대상: ghcr.io/inframeshlabs/release-sign-probe-image(합성 Image) / ghcr.io/inframeshlabs/release-sign-probe-signatures(서명) - D69
+#   Identity: 이 Workflow 경로 + release-sign-probe Environment - 운영 정책(release-sign.yml, Environment 없음)과 달라 운영 검증은 통과하지 않는다.
+#   단계: PREP(Image + Marker, 서명 0) → 사용자 설정 확인 → S1(3) → S2(0) → S3(2). 신규 서명 호출 총 5회(D72), attempt 1만, 자동 재시도 없음.
+#   id-token 권한은 S1 / S3 승인 실행의 sign Job에만 있다(R43) - PREP / S2 / 미승인 실행은 OIDC Token을 요청할 수 없다.
+#   모든 Job은 release-sign-probe Environment 승인(사용자, D70)이 필요하다. Secret / Private App / Private Artifact 없음.
+# Push / PR Trigger 없음 - 반영(Merge)만으로는 실행되지 않는다(D68). 실행 / 재실행은 별도 사용자 승인 대상이다.
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "PREP = synthetic images + signature marker (no signature), S1 = 3 new, S2 = reuse (0), S3 = 2 new"
+        required: true
+        type: choice
+        options: [PREP, S1, S2, S3]
+      approve_new_signatures:
+        description: "S1 / S3 only: create the step's new signatures (each = new Fulcio certificate in CT + new Rekor entry, permanent)"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Workflow 전체 고정 Group - 동시에 한 실행만, 대기 중 실행을 취소하지 않는다(R42)
+concurrency:
+  group: release-sign-probe
+  cancel-in-progress: false
+
+env:
+  PROBE: .github/release-sign-probe/probe.py
+  POLICY: .github/release-sign-probe/probe-policy.json
+  STEP: ${{ inputs.step }}
+  APPROVE: ${{ inputs.approve_new_signatures }}
+
+jobs:
+  prepare:
+    name: Prepare synthetic images and signature marker
+    if: github.repository == 'InfraMeshLabs/infra-deploy' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && inputs.step == 'PREP' && !inputs.approve_new_signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-sign-probe
+    permissions:
+      contents: read     # Script Checkout
+      actions: read      # 이 Workflow 실행 이력 조회
+      packages: write    # Probe Image / Probe Signature Package만(경로는 probe.py / probe-policy.json에 고정)
+    steps:
+      - name: Checkout probe scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-sign-probe
+          sparse-checkout-cone-mode: false
+
+      - name: Install crane
+        run: bash .github/release-sign-probe/install-tools.sh crane
+
+      - name: Record production image (read only)
+        run: python3 -I "$PROBE" ops "$RUNNER_TEMP/ops.json"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I "$PROBE" prepare
+
+      - name: Compare production image (read only)
+        if: always()
+        run: python3 -I "$PROBE" ops "$RUNNER_TEMP/ops.json"
+
+  check:
+    name: Check signature states without OIDC
+    if: github.repository == 'InfraMeshLabs/infra-deploy' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && inputs.step != 'PREP' && (inputs.step == 'S2' || !inputs.approve_new_signatures)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-sign-probe
+    permissions:
+      contents: read     # Script Checkout
+      actions: read      # 이 Workflow 실행 이력 조회
+      packages: read     # Probe Package 읽기(공개 전에도)
+    steps:
+      - name: Checkout probe scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-sign-probe
+          sparse-checkout-cone-mode: false
+
+      - name: Install crane and cosign
+        run: bash .github/release-sign-probe/install-tools.sh crane cosign
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Check states (S2 = reuse, S1 / S3 without approval = report only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$APPROVE" = true ]; then args+=(--approve-new); fi
+          python3 -I "$PROBE" sign "$STEP" "${args[@]}"
+
+  sign:
+    name: Sign scenario targets
+    if: github.repository == 'InfraMeshLabs/infra-deploy' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && (inputs.step == 'S1' || inputs.step == 'S3') && inputs.approve_new_signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release-sign-probe
+    permissions:
+      contents: read     # Script Checkout
+      actions: read      # OIDC Subject 설정 / 이 Workflow 실행 이력 조회
+      id-token: write    # Sigstore Keyless(Fulcio) - 이 Job만
+      packages: write    # Probe Signature Package 저장(Image는 PREP에서만 쓴다)
+    steps:
+      - name: Checkout probe scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release-sign-probe
+          sparse-checkout-cone-mode: false
+
+      - name: Check OIDC subject configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/release-sign-probe/signature_gate.py oidc-config "$POLICY"
+
+      - name: Install crane and cosign
+        run: bash .github/release-sign-probe/install-tools.sh crane cosign
+
+      - name: Record production image (read only)
+        run: python3 -I "$PROBE" ops "$RUNNER_TEMP/ops.json"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Sign scenario targets and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I "$PROBE" sign "$STEP" --approve-new
+
+      - name: Compare production image (read only)
+        if: always()
+        run: python3 -I "$PROBE" ops "$RUNNER_TEMP/ops.json"
