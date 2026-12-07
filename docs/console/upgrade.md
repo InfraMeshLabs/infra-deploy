@@ -4,34 +4,12 @@ Always back up before upgrading. Automatic rollback and database schema downgrad
 
 ## Standalone
 
-The installation directory and the data directory (`INFRAMESH_HOME`) are separate. An upgrade replaces only the installation directory; the data directory is reused as-is.
-
-- **Upgrading from v0.2.4 or earlier to v0.3.0** changes the database from the embedded H2 file to PostgreSQL. Follow [Standalone from v0.2.x (H2) to v0.3.0](#standalone-from-v02x-h2-to-v030) instead of the steps below.
-- **Upgrading from v0.3.0 or later** to a newer release:
-
-```text
-Installation
-├── inframesh-console-0.3.0/
-└── inframesh-console-<new>/
-
-Settings
-└── ~/.inframesh/          (config/standalone.yml)
-
-Data
-└── PostgreSQL database
-```
-
-1. **Stop the running Console** with `Ctrl+C` in its terminal. Make sure no Console is still using the data directory.
-2. **Back up** the PostgreSQL database and `INFRAMESH_HOME/config/` (see [Backup and Restore](standalone.md#backup-and-restore)).
-3. **Download the new release** and its `.sha256` file from the [Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases) and **verify the SHA-256 checksum** as described in [Standalone Installation](standalone.md#macos) (macOS) or [Windows](standalone.md#windows).
-4. **Extract into a new directory.** Do not extract over the previous version's directory.
-5. **Run the new launcher with the same `INFRAMESH_HOME`.** It uses the stored PostgreSQL connection and applies schema changes when it starts.
-6. **Check that your data is still there.** Sign in with your existing administrator account and confirm that organizations, teams and nodes are present. If you see the database setup page or the Initial Administrator Setup page, the Console is using a different `INFRAMESH_HOME` or a different database. Stop it and check the `Home:` line the launcher prints.
-7. **Confirm normal operation**, then delete the old installation directory when you no longer need it.
-
-To return to the previous version, restore the PostgreSQL backup taken in step 2 into an empty database (see [Backup and Restore](standalone.md#backup-and-restore)) and run the previous version's launcher. Do not run an older version against a database that a newer version has already migrated.
+> [!IMPORTANT]
+> **Suspended.** Native standalone distributions are temporarily suspended; v0.3.0 is the last standalone release and there is no newer standalone package to upgrade to. Move a v0.3.0 installation to Docker — see [Moving from Standalone (v0.3.0) to Docker](#moving-from-standalone-v030-to-docker). Installations on v0.2.4 or earlier first move their H2 data to PostgreSQL with the v0.3.0 package (next section), then move to Docker.
 
 ## Standalone from v0.2.x (H2) to v0.3.0
+
+This step uses the **v0.3.0 standalone package** (kept on the [Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases)); newer Consoles, including the Docker image, cannot read H2 data. After the migration, [move to Docker](#moving-from-standalone-v030-to-docker).
 
 v0.2.0 to v0.2.4 stored all data in an embedded H2 file, `INFRAMESH_HOME/data/console.mv.db`, with the secrets in `INFRAMESH_HOME/config/secrets.yml`. v0.3.0 uses PostgreSQL only: it does not start on the H2 file, and the data is **not** moved automatically. The `inframesh migrate-h2` command copies it into an empty PostgreSQL database.
 
@@ -244,6 +222,40 @@ With `latest`, `docker compose up -d` alone keeps using the image already on dis
 - Keep `ENCRYPTION_KEY` and `JWT_SECRET_KEY` unchanged. See [configuration.md](configuration.md).
 - When the Console restarts, WebSocket connections from OUTBOUND nodes drop. The Node SDK reconnects automatically with exponential backoff (up to 30 seconds between attempts by default) and keeps retrying until the node itself is stopped. Requests in flight during the restart fail and are not retried.
 
-## Moving between Standalone and Docker
+## Moving from Standalone (v0.3.0) to Docker
 
-From v0.3.0 both deployments use PostgreSQL, but each keeps its own database and settings. Switching from one to the other starts with an empty Console unless you move the database yourself; a moved database is usable only together with the same `ENCRYPTION_KEY` (and `JWT_SECRET_KEY` to keep sessions). This guide does not cover that procedure, and it has not been verified.
+A v0.3.0 standalone Console already keeps its data in PostgreSQL. The Docker Console uses the same data — accounts and roles, organizations, teams, nodes and their API keys, logs — when it gets that database and the **same `ENCRYPTION_KEY`**. Nothing is converted.
+
+The steps below copy the database into the Docker stack, so the standalone database stays untouched as a fallback.
+
+1. **Stop the standalone Console** (`Ctrl+C`) and do not start it again. Never run the standalone and the Docker Console against the same database at the same time.
+2. **Dump the database** with PostgreSQL's tools (the Console has no backup feature):
+
+   ```bash
+   pg_dump -Fc -h <host> -p <port> -U <user> <database> > standalone.dump
+   ```
+
+   The values are in `INFRAMESH_HOME/config/standalone.yml` (`database.host`, `port`, `name`, `username`, `password`). `INFRAMESH_HOME` defaults to `~/.inframesh` (Windows `%USERPROFILE%\.inframesh`).
+3. **Prepare `console/.env`** as in [Docker Installation](installation.md), taking the secrets from the standalone installation:
+
+   | Standalone (`INFRAMESH_HOME/config/`) | `console/.env` |
+   | --- | --- |
+   | `standalone.yml` → `secrets.encryption-key` (installations created by v0.2.4 or earlier: `secrets.yml` → `security.encryption.key`) | `ENCRYPTION_KEY` — **must be the same value**, otherwise stored Node API keys cannot be decrypted |
+   | `standalone.yml` → `secrets.jwt-secret` (or `secrets.yml` → `jwt.secret`) | `JWT_SECRET_KEY` — a new value only signs everyone out |
+   | Name of your existing administrator account | `INFRA_ADMIN_USERNAME` — an existing account is left unchanged (`INFRA_ADMIN_PASSWORD` is still required by Compose but does not change its password). A name that does not exist creates an additional administrator. |
+
+   If you had set these values as environment variables (`ENCRYPTION_KEY`, `JWT_SECRET_KEY`) instead, use those. Keep `INFRAMESH_HOME/config/` private and keep it until the Docker Console works.
+4. **Restore the dump into the stack's empty database and start the Console:**
+
+   ```bash
+   docker compose up -d postgres
+   docker compose exec -T postgres pg_restore --no-owner --role=<POSTGRES_USER> -U <POSTGRES_USER> -d infra_mesh < standalone.dump
+   docker compose up -d
+   ```
+
+   Restore only into the new, empty `infra_mesh` database of a fresh stack. The Console applies any newer schema changes when it starts.
+5. **Check** that `http://localhost:8080` opens, you can sign in with your existing account, and organizations, teams and nodes are present. Re-check a DIRECT node (its API key must still work) and wait for OUTBOUND nodes to reconnect.
+
+To keep using the existing PostgreSQL server instead of the stack's database, run the Console image with `SPRING_DB_HOST` / `SPRING_DB_PORT` / `SPRING_DB_USERNAME` / `SPRING_DB_PASSWORD` pointing at it (and `SPRING_DATASOURCE_URL=jdbc:postgresql://<host>:<port>/<name>` if the database is not named `infra_mesh` or needs SSL options). Inside a container, `127.0.0.1` is the container itself — use an address the container can reach.
+
+The standalone Console listened on `127.0.0.1` only; the Docker Console listens on the published host port. Put a TLS reverse proxy or firewall in front of it before exposing it (see [Security](security.md)).

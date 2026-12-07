@@ -4,13 +4,16 @@ InfraMesh is a distributed AI inference platform designed to connect and utilize
 
 This repository is the official download and deployment entry point for **InfraMesh Console**. It provides:
 
-- Standalone packages for macOS and Windows, published as [GitHub Release](https://github.com/InfraMeshLabs/infra-deploy/releases) assets
-- A Docker Compose deployment (Console + PostgreSQL, optional Redis)
+- A Docker Compose deployment (Console + PostgreSQL, optional Redis) using the public image `ghcr.io/inframeshlabs/infra-console`
 - Installation, configuration, upgrade and security documentation
+- [GitHub Releases](https://github.com/InfraMeshLabs/infra-deploy/releases), including the standalone packages of v0.3.0 and earlier
+
+> [!IMPORTANT]
+> **Docker-first distribution.** InfraMesh currently follows a Docker-first distribution strategy to focus on core functionality, operational stability, and sustainable maintenance. Native standalone distributions for Windows and macOS are temporarily suspended. Existing releases and downloadable assets remain available. Native installation and operating system service management are planned for a future stage, including Homebrew support on macOS and a dedicated Windows installer. **v0.3.0** is the last standalone release before the suspension. Standalone installations can move to Docker with their existing PostgreSQL data — see [Standalone (suspended)](#standalone-suspended).
 
 **Contents:**
 [Overview](#overview) ·
-[Choosing a Deployment](#choosing-a-deployment) ·
+[Standalone (suspended)](#standalone-suspended) ·
 [Quick Start](#quick-start) ·
 [Docker Stack](#docker-stack) ·
 [Configuration](#configuration) ·
@@ -42,70 +45,20 @@ This repository is the official download and deployment entry point for **InfraM
 
 This repository currently deploys the **Console**.
 
-| Component | Standalone | Docker | Status |
-| --- | --- | --- | --- |
-| Console | Release assets | [`console/`](console) (with PostgreSQL, optional Redis) | Available |
-| Router | — | — | Planned |
-| Worker | — | — | Planned |
-
-## Choosing a Deployment
-
-- **Standalone** — a single Console on your own macOS or Windows PC, using a PostgreSQL database you provide. Download, extract and run. Available from Console v0.2.0; PostgreSQL is required from v0.3.0.
-- **Docker** — servers, Linux and shared environments. Runs anywhere with Docker Engine and Docker Compose v2.
-
-| | Standalone | Docker |
+| Component | Docker | Status |
 | --- | --- | --- |
-| Supported environments | macOS (arm64, x64), Windows x64 | Any Docker-supported environment (Linux, macOS / Windows with Docker Desktop) |
-| Java installation | Not required (runtime bundled) | Not required (runtime in image) |
-| Docker installation | Not required | Required |
-| Database | PostgreSQL you provide (not bundled; 16 is the verified version) | PostgreSQL (`postgres:16` in the Compose stack) |
-| Redis | Optional, not bundled | Optional (`affinity` / `redis` Compose profiles) |
-| Data persistence | Your PostgreSQL database + `INFRAMESH_HOME` (connection and secrets) | `postgres-data` Docker volume + `.env` |
-| Network binding | `127.0.0.1` by default | Published host port (`INFRA_CONSOLE_PORT`) |
-| Installation | Extract the archive and run the launcher | `docker compose up -d` |
+| Console | [`console/`](console) (with PostgreSQL, optional Redis) — Linux amd64 / arm64 image; runs on macOS / Windows with Docker Desktop | Available |
+| Router | — | Planned |
+| Worker | — | Planned |
 
-> [!NOTE]
-> Redis is optional for both deployments. It is only needed for Session Affinity and for sharing Worker Capacity across several Consoles. Without Redis, the Console runs normally with those features unavailable. The standalone package does not bundle Redis — use a separately operated Redis server if you need it.
+## Standalone (suspended)
+
+Native standalone distributions are temporarily suspended; v0.3.0 is the last standalone release, and its ZIP-based packages (bundled Java runtime and launcher) will not be updated. Its packages, checksums and release notes remain on the [Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases) and [Standalone Installation](docs/console/standalone.md) still describes them. Native installation is planned to return in a different form: Homebrew with a background service on macOS, and a dedicated installer with a Windows service on Windows. No date has been set.
+
+- **v0.3.0 standalone (PostgreSQL):** stop the standalone Console and start the Docker Console against the same PostgreSQL database with the same `ENCRYPTION_KEY` — see [Moving from Standalone (v0.3.0) to Docker](docs/console/upgrade.md#moving-from-standalone-v030-to-docker).
+- **v0.2.4 or earlier (embedded H2):** first move the data to PostgreSQL with the v0.3.0 standalone package ([Standalone from v0.2.x (H2) to v0.3.0](docs/console/upgrade.md#standalone-from-v02x-h2-to-v030)), then move to Docker. Newer Consoles cannot read H2 data.
 
 ## Quick Start
-
-### Standalone
-
-| OS | Architecture | Package |
-| --- | --- | --- |
-| macOS | Apple Silicon (arm64) | `inframesh-console-<version>-macos-arm64.tar.gz` |
-| macOS | Intel (x64) | `inframesh-console-<version>-macos-x64.tar.gz` |
-| Windows | x64 | `inframesh-console-<version>-windows-x64.zip` |
-
-Each package ships with a `.sha256` checksum file. There is no Linux standalone package; use Docker on Linux.
-
-1. Prepare an empty PostgreSQL database and a user that owns it — see [Standalone — PostgreSQL](docs/console/standalone.md#postgresql).
-1. Download the package for your platform and its `.sha256` file from the [Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases).
-2. Verify the checksum, extract, and run the launcher.
-
-   macOS:
-
-   ```bash
-   shasum -a 256 -c inframesh-console-0.3.0-macos-arm64.tar.gz.sha256
-   tar -xzf inframesh-console-0.3.0-macos-arm64.tar.gz
-   ./inframesh-console-0.3.0/bin/inframesh
-   ```
-
-   Windows (after verifying the checksum and extracting the ZIP):
-
-   ```bat
-   inframesh-console-0.3.0\bin\inframesh.cmd
-   ```
-
-3. On the first launch the browser opens the database connection setup page. Enter the PostgreSQL connection, choose **Test connection** and **Save and start**, then create the administrator account. Later launches start directly and open `http://127.0.0.1:8080`.
-
-Press `Ctrl+C` in the terminal to stop the Console.
-
-> [!WARNING]
-> The packages are not code-signed yet — see [Standalone Installation](docs/console/standalone.md) for Gatekeeper / SmartScreen notes and full instructions.
-
-> [!IMPORTANT]
-> Upgrading a Standalone installation from v0.2.4 or earlier? Its data is in an embedded H2 file that v0.3.0 does not open. Follow [Standalone from v0.2.x (H2) to v0.3.0](docs/console/upgrade.md#standalone-from-v02x-h2-to-v030).
 
 ### Docker
 
@@ -166,10 +119,7 @@ Redis is not started by default — see [Redis](docs/console/installation.md#red
 
 ## Configuration
 
-| Deployment | Where | Reference |
-| --- | --- | --- |
-| Standalone | Environment variables (`INFRAMESH_HOME`, `SERVER_PORT`, `INFRAMESH_OPEN_BROWSER`, …) | [Standalone — Configuration](docs/console/standalone.md#configuration) |
-| Docker | `console/.env` | [Configuration](docs/console/configuration.md) |
+All settings are in `console/.env` — see [Configuration](docs/console/configuration.md).
 
 ### Docker Console Version
 
@@ -183,10 +133,7 @@ The default is a pinned version so that a deployment always reproduces the same 
 
 ### Connecting AI Runtimes
 
-The address you register for a runtime depends on where the Console runs.
-
-- **Standalone:** the Console runs directly on your PC, so a runtime on the same PC is reachable at `http://localhost:<port>` (for example Ollama at `http://localhost:11434`).
-- **Docker:** inside the Console container, `localhost` is the container itself. Register runtimes with an address that matches where they run:
+Inside the Console container, `localhost` is the container itself. Register runtimes with an address that matches where they run:
 
 | Runtime location | Address to register | Example |
 | --- | --- | --- |
@@ -198,28 +145,25 @@ The Console uses the registered address as-is; it never rewrites `localhost`. Se
 
 ## Data Persistence
 
-| Deployment | Persistent data | Survives |
-| --- | --- | --- |
-| Standalone | Your PostgreSQL database, and `INFRAMESH_HOME` (default `~/.inframesh`, Windows `%USERPROFILE%\.inframesh`) with the connection and secrets — kept separate from the extracted package | Restarts, and package upgrades as long as both are kept |
-| Docker | `postgres-data` volume | `docker compose stop` / `down` / image updates |
+| Persistent data | Survives |
+| --- | --- |
+| `postgres-data` volume (or your own PostgreSQL), plus the secrets in `.env` | `docker compose stop` / `down` / image updates |
 
 > [!CAUTION]
 > `docker compose down -v` deletes the `postgres-data` volume and all Console data.
 
-Back up before every upgrade. See [Standalone — Backup and Restore](docs/console/standalone.md#backup-and-restore) and [Docker — Backup and Restore](docs/console/installation.md#backup-and-restore).
+Back up before every upgrade. See [Backup and Restore](docs/console/installation.md#backup-and-restore).
 
 ## Upgrading
 
-- **Standalone:** stop the Console, back up the PostgreSQL database and `INFRAMESH_HOME/config/`, extract the new release into a new directory and run it. The stored connection is reused. From v0.2.4 or earlier, follow the H2 migration in the upgrade guide.
-- **Docker:** back up PostgreSQL, change `INFRA_CONSOLE_VERSION`, then `docker compose pull` and `docker compose up -d`.
+Back up PostgreSQL, change `INFRA_CONSOLE_VERSION`, then `docker compose pull` and `docker compose up -d`. Standalone installations move to Docker instead of upgrading — see [Standalone (suspended)](#standalone-suspended).
 
 See [Upgrading](docs/console/upgrade.md).
 
 ## Security
 
-- The Console serves plain HTTP. The standalone Console listens on `127.0.0.1` only by default; do not expose either deployment directly to untrusted networks without a reverse proxy that terminates TLS.
-- The standalone packages are not code-signed or notarized yet. Download them only from the [Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases) and verify the SHA-256 checksum. A checksum confirms the file matches the published checksum; it does not replace code signing or publisher verification.
-- Keep `.env`, the standalone `INFRAMESH_HOME` directory, and backups private — they contain secrets and encrypted keys.
+- The Console serves plain HTTP. Do not expose it directly to untrusted networks without a reverse proxy that terminates TLS.
+- Keep `.env` and backups private — they contain secrets and encrypted keys. When moving from a standalone installation, keep its `INFRAMESH_HOME/config/` just as private.
 
 ```text
 Internet
@@ -231,18 +175,17 @@ Nginx / Caddy / Traefik / Load Balancer
 InfraMesh Console :8080
 ```
 
-See [Security](docs/console/security.md) and [HTTPS and Reverse Proxy](docs/console/installation.md#https-and-reverse-proxy). For the standalone package, see [Standalone Network Access](docs/console/standalone-network.md).
+See [Security](docs/console/security.md) and [HTTPS and Reverse Proxy](docs/console/installation.md#https-and-reverse-proxy).
 
 ## Documentation
 
 | Document | Covers |
 | --- | --- |
-| [Standalone Installation](docs/console/standalone.md) | macOS / Windows packages, PostgreSQL preparation, first run, configuration, data directory, backup |
 | [Docker Installation](docs/console/installation.md) | Docker Compose, Redis, runtime addresses, HTTPS, operations, backup |
 | [Configuration](docs/console/configuration.md) | Every Docker `.env` variable |
-| [Upgrading](docs/console/upgrade.md) | Upgrading standalone and Docker deployments, moving v0.2.x H2 data to PostgreSQL |
-| [Security](docs/console/security.md) | Network exposure, TLS, secrets, package integrity |
-| [Standalone Network Access](docs/console/standalone-network.md) | Exposing the standalone Console to other PCs: LAN / VPN, TLS reverse proxy, firewall, remote OUTBOUND nodes |
+| [Upgrading](docs/console/upgrade.md) | Upgrading Docker deployments, moving a standalone installation to Docker, moving v0.2.x H2 data to PostgreSQL |
+| [Security](docs/console/security.md) | Network exposure, TLS, secrets |
+| [Standalone Installation](docs/console/standalone.md) / [Standalone Network Access](docs/console/standalone-network.md) | v0.3.0 standalone packages (suspended) — kept for existing installations and the H2 migration |
 | [Ollama Remote Access](docs/console/ollama-remote-access.md) | Connecting Ollama on another PC, network binding, troubleshooting |
 | [Releases](docs/releases.md) | Release channels, assets, checksums, versioning |
 
@@ -250,8 +193,8 @@ See [Security](docs/console/security.md) and [HTTPS and Reverse Proxy](docs/cons
 
 Official releases are published on the [GitHub Releases page](https://github.com/InfraMeshLabs/infra-deploy/releases).
 
-- Standalone packages and their `.sha256` files are release assets; they are never committed to this repository.
 - Docker images are published to `ghcr.io/inframeshlabs/infra-console`.
+- Releases up to v0.3.0 also carry standalone packages and their `.sha256` files as release assets; they are kept and never committed to this repository.
 
 See [docs/releases.md](docs/releases.md).
 
@@ -261,10 +204,10 @@ See [docs/releases.md](docs/releases.md).
 
 | Repository | Responsible for |
 | --- | --- |
-| `infra-console` (private) | Console source code, official image build and GHCR publishing, standalone package build and release promotion |
+| `infra-console` (private) | Console source code, official image build and GHCR publishing, release promotion |
 | `infra-deploy` (this repository) | Public releases and downloads, Docker Compose, environment template, deployment documentation |
 
-This repository never rebuilds the Console image or the standalone packages.
+This repository never rebuilds the Console image.
 
 ### Structure
 
@@ -277,12 +220,13 @@ infra-deploy
 └── docs/
     ├── releases.md
     └── console/
-        ├── standalone.md
         ├── installation.md
         ├── configuration.md
         ├── upgrade.md
         ├── security.md
-        └── ollama-remote-access.md
+        ├── ollama-remote-access.md
+        ├── standalone.md            (v0.3.0, suspended)
+        └── standalone-network.md    (v0.3.0, suspended)
 ```
 
 ### Related Projects

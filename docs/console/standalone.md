@@ -1,12 +1,15 @@
 # Standalone Installation
 
+> [!IMPORTANT]
+> **Suspended.** InfraMesh currently follows a Docker-first distribution strategy to focus on core functionality, operational stability, and sustainable maintenance. Native standalone distributions for Windows and macOS are temporarily suspended. Existing releases and downloadable assets remain available. Native installation and operating system service management are planned for a future stage, including Homebrew support on macOS and a dedicated Windows installer. **v0.3.0** is the last standalone release; its ZIP-based packages will not be updated (future native support will use Homebrew and a Windows installer instead). This page describes the v0.3.0 packages and is kept for existing installations and for moving v0.2.x H2 data to PostgreSQL. To move an installation to Docker, see [Moving from Standalone (v0.3.0) to Docker](upgrade.md#moving-from-standalone-v030-to-docker).
+
 The Standalone Distribution runs InfraMesh Console directly on a local PC. Each package bundles a Java runtime, so Java and Docker do not need to be installed.
 
 From Console v0.3.0 the Console stores its data in **PostgreSQL**, for the Standalone Distribution as well as for Docker. The package does not include PostgreSQL: prepare a PostgreSQL database before the first start (see [PostgreSQL](#postgresql)). Redis is not required.
 
-> **Upgrading from v0.2.4 or earlier?** Those versions stored their data in an embedded H2 file. v0.3.0 does not start on that file. Follow [Upgrading a Standalone installation from v0.2.x](upgrade.md#standalone-from-v02x-h2-to-v030) to move the data to PostgreSQL. The rest of this page describes v0.3.0 and later.
+> **Upgrading from v0.2.4 or earlier?** Those versions stored their data in an embedded H2 file. v0.3.0 does not start on that file. Follow [Upgrading a Standalone installation from v0.2.x](upgrade.md#standalone-from-v02x-h2-to-v030) to move the data to PostgreSQL. The rest of this page describes v0.3.0.
 
-The [Docker deployment](installation.md) remains available and is recommended for servers and Linux.
+The [Docker deployment](installation.md) is the supported deployment.
 
 ## Supported Platforms
 
@@ -394,7 +397,7 @@ pg_restore -h <host> -U infra_mesh -d infra_mesh --no-owner inframesh-20260101.d
 
 ## Upgrading
 
-Extract each new release into a new directory and run it with the same `INFRAMESH_HOME`. Never delete `INFRAMESH_HOME` when upgrading. See [Upgrading](upgrade.md#standalone).
+There are no standalone releases after v0.3.0 (native distributions are suspended). Move to Docker with the same PostgreSQL data and encryption key — see [Moving from Standalone (v0.3.0) to Docker](upgrade.md#moving-from-standalone-v030-to-docker). Never delete `INFRAMESH_HOME` before the Docker Console works: it holds the encryption key.
 
 ## Known Limitations
 
