@@ -8,7 +8,7 @@ InfraMesh never changes Ollama's settings. You configure Ollama's network bindin
 
 ### Same PC
 
-When Ollama runs on the same PC as a standalone Console, the default Ollama settings work as-is. Ollama listens on `127.0.0.1:11434`.
+When Ollama runs on the same PC as a v0.3.0 standalone Console (native distributions are suspended), the default Ollama settings work as-is; Ollama listens on `127.0.0.1:11434`. With the Docker deployment (the current official deployment), see [Docker](#docker).
 
 ```text
 PC A

@@ -1,10 +1,10 @@
 # Security
 
-This page describes the security characteristics of the standalone and Docker deployments and what you are responsible for when operating them.
+This page describes the security characteristics of the Docker deployment — the current official deployment — and what you are responsible for when operating it. The standalone sections apply only to existing v0.3.0 standalone installations (native distributions are suspended).
 
 ## Network Exposure
 
-### Standalone
+### Standalone (v0.3.0, suspended)
 
 By default the standalone Console listens only on the loopback interface:
 
@@ -182,7 +182,7 @@ Tailnet Client ──HTTPS──▶ Tailscale Serve ──HTTP (Loopback)──�
 
 Treat the following as secrets:
 
-| Item | Standalone | Docker |
+| Item | Standalone (v0.3.0, suspended) | Docker |
 | --- | --- | --- |
 | Administrator and user accounts | Stored in your PostgreSQL database | Stored in PostgreSQL |
 | Bootstrap admin password | Not used by default — the first administrator is created in the browser | `INFRA_ADMIN_PASSWORD` in `.env` |
@@ -217,7 +217,7 @@ If a credential is exposed:
 
 ## Package Integrity
 
-Current limitations of the standalone packages (v0.3.0):
+The Docker image is the supported distribution. The standalone packages of v0.3.0 and earlier (native distributions are suspended) have these limitations:
 
 - macOS packages are not code-signed.
 - macOS packages are not notarized.

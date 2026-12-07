@@ -1,5 +1,8 @@
 # Standalone Network Access
 
+> [!IMPORTANT]
+> **Suspended.** Native standalone distributions are temporarily suspended; **v0.3.0** is the last standalone release. This page applies to existing v0.3.0 standalone installations only. For the Docker deployment, see [Security](security.md) and [HTTPS and Reverse Proxy](installation.md#https-and-reverse-proxy).
+
 This page explains how to run the standalone Console so that other devices can reach it: browsers on other PCs, and OUTBOUND Worker / Router nodes running on other machines.
 
 The standalone Console serves **plain HTTP only**. It has no built-in TLS. Every setup on this page that leaves the local PC must therefore be planned with that in mind.

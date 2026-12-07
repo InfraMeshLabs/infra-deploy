@@ -9,15 +9,15 @@ GitHub Releases of this repository are the official distribution channel for Inf
 ## Release Policy
 
 - Every release is published on the Releases page of this repository.
-- Standalone packages are attached to the release as **Release Assets**. They are never committed to this Git repository.
-- Each package is published together with a `.sha256` checksum file.
-- Docker images are published to the GitHub Container Registry as `ghcr.io/inframeshlabs/infra-console:<version>`.
+- Docker images are published to the GitHub Container Registry as `ghcr.io/inframeshlabs/infra-console:<version>`. Docker is the current official deployment (Docker-first).
+- Releases up to **v0.3.0** also carry standalone packages as **Release Assets**, each with a `.sha256` checksum file. Native standalone distributions are temporarily suspended after v0.3.0; those assets are kept and are never committed to this Git repository.
 - Releases are versioned by Git tag (`v<version>`, for example `v0.3.0`). Package file names and Docker image tags use the same version without the `v` prefix.
-- A published release's assets are not replaced. Fixes are shipped as a new version.
+- Releases after v0.3.0 are **Docker releases**: they have no release assets. The release notes give the image tag, the verified OCI image index digest and the supported platforms. A Docker release is published only after that image has been promoted in the registry, which requires valid signatures (see [Image Signatures](#image-signatures)).
+- A published release, its assets and an image version tag are never replaced. Fixes are shipped as a new version.
 
 ## Release Assets
 
-Each release with a Standalone Distribution contains six assets:
+Each release with a Standalone Distribution (v0.3.0 and earlier) contains six assets:
 
 | Asset | Platform |
 | --- | --- |
@@ -34,7 +34,7 @@ Each `.sha256` file contains one line in the standard `sha256sum` format:
 <sha256-hex>  inframesh-console-<version>-<platform>.<ext>
 ```
 
-Verify a download with `shasum -a 256 -c <file>.sha256` on macOS, or `Get-FileHash` on Windows. See [Standalone Installation](console/standalone.md).
+Verify a download with `shasum -a 256 -c <file>.sha256` on macOS, or `Get-FileHash` on Windows. See [Standalone Installation](console/standalone.md) (suspended).
 
 The Docker deployment does not use release assets. It pulls the image tag set by `INFRA_CONSOLE_VERSION` in `console/.env`. See [Upgrading](console/upgrade.md#docker).
 
@@ -44,20 +44,27 @@ The Console is built and tested in a separate private repository. This repositor
 
 ```text
 infra-console (private)
-    └── Build / Test / Package
+    └── Build / Test / Image inspection / Registry push by digest / Promotion
 
 infra-deploy (public)
-    └── Download / Installation / Deployment
+    └── Image signing / Release notes / Installation / Deployment
 ```
 
-Release assets are uploaded and published by an automated release process. This repository contains no workflow that builds Console packages or images, and none that modifies published release assets.
+Releases are published by an automated release process after the image has been promoted. This repository contains no workflow that builds Console packages or images, and none that modifies published releases or their assets.
+
+## Image Signatures
+
+The Console image index and each platform image (`linux/amd64`, `linux/arm64`) are signed with Sigstore keyless signing by this repository's release signing workflow. A version tag is added to an image only after all three signatures have been verified, and a release is published only for such a promoted image.
+
+- Use the digest from the release notes to pull exactly the published image: `docker pull ghcr.io/inframeshlabs/infra-console@sha256:<digest>`.
+- A step-by-step guide for verifying the signatures yourself is being prepared and will be added to this page.
 
 ## Release Notes
 
 Release notes are written in English and describe only what users need to install, configure and upgrade:
 
 - New features and changes visible to users
-- Supported platforms and assets
+- Supported image platforms
 - Installation and upgrade notes
 - Known limitations
 

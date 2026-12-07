@@ -2,7 +2,7 @@
 
 Runs InfraMesh Console and PostgreSQL with Docker Compose. Redis is [optional](#redis-optional): it is only needed for Session Affinity or shared Worker Capacity. The Compose project lives in [`console/`](../../console); run every `docker compose` command below from that directory.
 
-To run the Console on a single macOS or Windows PC without Docker, see [Standalone Installation](standalone.md).
+Docker is the current official way to run the Console (Docker-first). Native standalone distributions are temporarily suspended after v0.3.0; Homebrew (macOS) and a Windows installer are planned. To move a standalone installation to Docker, see [Moving from Standalone (v0.3.0) to Docker](upgrade.md#moving-from-standalone-v030-to-docker).
 
 ```text
               InfraMesh Console  (Frontend + REST API + Node WebSocket, :8080)

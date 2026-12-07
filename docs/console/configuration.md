@@ -1,6 +1,6 @@
 # Configuration
 
-This page covers the Docker deployment. For the standalone packages, see [Standalone — Configuration](standalone.md#configuration).
+This page covers the Docker deployment, the current official deployment. (The v0.3.0 standalone packages are described in [Standalone — Configuration](standalone.md#configuration); native distributions are suspended.)
 
 All Console configuration lives in `console/.env`, next to `console/docker-compose.yml`. Start from the template:
 
