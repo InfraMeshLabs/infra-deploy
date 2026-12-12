@@ -66,6 +66,8 @@ Important:
 
 When several Consoles share the database, only one of them runs the retention cleanup at a time.
 
+The Active-Passive HA stack uses its own `console/.env.ha` (template `console/.env.ha.example`) with the same variables plus the HA settings; see [High Availability](high-availability.md).
+
 ## Fixed by Compose
 
 These Console settings are set in `console/docker-compose.yml` to the internal service addresses and are not read from `.env`:

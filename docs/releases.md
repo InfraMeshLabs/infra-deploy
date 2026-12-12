@@ -67,6 +67,7 @@ Release notes are written in English and describe only what users need to instal
 - Supported image platforms
 - Installation and upgrade notes
 - Known limitations
+- For releases that support Active-Passive HA: the minimum `inframesh-node` SDK version for OUTBOUND Nodes (0.1.13), whether both Consoles must be stopped for the upgrade (always, for any version change), and the HA constraints in [High Availability](console/high-availability.md#known-constraints)
 
 Public release notes do not include links to private repositories, internal issues or pull requests, private infrastructure details, credentials, or internal build paths.
 

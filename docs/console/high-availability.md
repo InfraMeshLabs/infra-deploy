@@ -1,0 +1,151 @@
+# High Availability (Active-Passive)
+
+Two Consoles share one PostgreSQL and one Redis behind HAProxy. Exactly one Console is **ACTIVE** and serves all traffic; the other is **STANDBY** and takes over when the ACTIVE stops, crashes or loses its database session. This is Console failover only.
+
+> **Availability.** Active-Passive HA ships with a Console release after 0.3.0; 0.3.0 does not include it. `docker-compose.ha.yml` refuses to start without an explicit `INFRA_CONSOLE_VERSION`. The single-Console stack (`docker-compose.yml`) is unchanged and remains the default.
+
+Not covered: Active-Active (both Consoles serving), high availability of PostgreSQL or Redis themselves, and any load balancer other than the configuration below.
+
+## Layout
+
+```text
+   Browsers / API clients / OUTBOUND Nodes
+                    │  host :INFRA_CONSOLE_PORT
+                    ▼
+                 HAProxy  ── routes only to the Console whose /api/health/ready is 200
+              ┌─────┴─────┐
+              ▼           ▼
+          console-a   console-b        one ACTIVE, one STANDBY (PostgreSQL advisory lock)
+              └─────┬─────┘
+          ┌─────────┴─────────┐
+          ▼                   ▼
+      PostgreSQL            Redis      shared - bundled (single containers) or your own
+```
+
+| File | Purpose |
+| --- | --- |
+| `console/docker-compose.ha.yml` | Console A / B, HAProxy, and with `--profile bundled` a PostgreSQL and a Redis |
+| `console/haproxy/haproxy.cfg` | Readiness routing, WebSocket / SSE pass-through, no retries |
+| `console/.env.ha.example` | Template for `console/.env.ha` (ignored by Git) |
+
+## Requirements
+
+- Both Consoles run the **same image version** and read the **same** `.env.ha`: `JWT_SECRET_KEY`, `ENCRYPTION_KEY` and the database credentials must be identical.
+- **PostgreSQL** with real sessions. The HA lock is a session advisory lock on a dedicated connection: do not put the Console behind a transaction-pooling proxy (for example PgBouncer in transaction mode).
+- **Redis** is required. The compose file fixes `WORKER_CAPACITY_MODE=REDIS`, `RATE_LIMIT_MODE=REDIS` and `INFRAMESH_SESSION_AFFINITY_ENABLED=true`; a Console in HA mode refuses to start with in-memory state.
+- **OUTBOUND Nodes** (Workers / Routers connecting over WebSocket) use `inframesh-node` **0.1.13 or later** — see [OUTBOUND Nodes](#outbound-nodes).
+
+## Start
+
+```bash
+cd console
+cp .env.ha.example .env.ha        # set INFRA_CONSOLE_VERSION, POSTGRES_PASSWORD, JWT_SECRET_KEY, ENCRYPTION_KEY, INFRA_ADMIN_PASSWORD
+
+# Bundled PostgreSQL and Redis
+docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled up -d
+
+# Your own PostgreSQL and Redis: set SPRING_DB_HOST / SPRING_DB_PORT / REDIS_HOST / REDIS_PORT in .env.ha
+docker compose -f docker-compose.ha.yml --env-file .env.ha up -d
+```
+
+Use the same `-f docker-compose.ha.yml --env-file .env.ha` options for every later `docker compose` command (`ps`, `logs`, `stop`, ...).
+
+The Docker network is `172.30.250.0/24` and HAProxy has the fixed address `172.30.250.10`, the only address the Consoles accept `X-Forwarded-*` from (`INFRAMESH_TRUSTED_PROXIES`). If the subnet is taken, change `INFRAMESH_HA_SUBNET`, `HAPROXY_IP` and `INFRAMESH_TRUSTED_PROXIES` together.
+
+## Health: Liveness and Readiness
+
+| Endpoint | ACTIVE | STANDBY | Used by |
+| --- | --- | --- | --- |
+| `GET /api/health/live` | 200 | 200 | Container healthcheck / orchestrator restart decisions |
+| `GET /api/health/ready` | 200 | **503** | Load balancer routing only |
+
+- **A STANDBY answering 503 on readiness is normal.** Never restart a Console because its readiness is 503, and never use readiness as the container healthcheck — that would restart the STANDBY forever.
+- A STANDBY answers `503 CONSOLE_NOT_ACTIVE` on `/api/**` and `/v1/**` and refuses OUTBOUND WebSocket handshakes. Only HAProxy should reach the Consoles; their port 8080 is not published.
+- A Console that loses the active role (lock connection lost, lock taken over) closes its OUTBOUND connections and **exits by itself**. `restart: unless-stopped` starts it again and it rejoins as STANDBY.
+
+```bash
+docker compose -f docker-compose.ha.yml --env-file .env.ha exec console-a curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/api/health/ready
+```
+
+## Load Balancer Contract
+
+`haproxy/haproxy.cfg` implements this. If you replace HAProxy with your own load balancer, it must provide all of the following:
+
+| Requirement | Why | HAProxy setting |
+| --- | --- | --- |
+| Active health check on `GET /api/health/ready`, route only to 200 | Only the ACTIVE serves; the STANDBY returns 503 | `option httpchk`, `http-check expect status 200`, `inter 1s fall 2 rise 2` |
+| Send everything to one Console | Avoid splitting traffic in the short moment both may report ready | `balance first` |
+| WebSocket upgrade, long tunnel timeout | OUTBOUND Nodes keep `/ws/v1/nodes/connect` open | `timeout tunnel 24h` |
+| No response buffering, long server timeout | SSE inference streams must arrive chunk by chunk | HTTP mode streams by default; `timeout server 1h` |
+| **No automatic retry or redispatch** | A request may already have run on a Worker; replaying it on the other Console runs it twice | `retries 0`, `retry-on none` |
+| Do not answer WebSocket pings itself | SDK 0.1.13 detects an unresponsive Console from missing replies | HAProxy tunnels frames unchanged |
+| Forward client address, trusted by the Console | Rate Limiting and logs use the real client IP | `option forwardfor` + `INFRAMESH_TRUSTED_PROXIES` |
+
+A load balancer that only marks a backend down after failed client requests (passive checks, as in nginx open source) does not meet the first requirement: it would send traffic to the STANDBY. TLS can be terminated in front of HAProxy or in HAProxy itself; then set `X-Forwarded-Proto https`.
+
+## Failover Behaviour
+
+Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on SDK 0.1.13):
+
+| Event | Lock released | New ACTIVE ready | First DIRECT request OK | First OUTBOUND request OK |
+| --- | --- | --- | --- | --- |
+| Graceful stop of the ACTIVE (`docker compose stop`) | immediately | 1.2 s | 2.2 s | 12.7 s (Node reconnect backoff) |
+| ACTIVE crashes (`SIGKILL`) | about 0.1 s | about 0.6 s | about 1 s | about 1.2 s |
+| ACTIVE unreachable on the network | about 25 s (PostgreSQL TCP keepalive 10 / 5 / 3) | then about 1 s | | |
+| ACTIVE process frozen (`docker pause`, `SIGSTOP`) | **not by itself** - its kernel keeps the connection alive; only when the process is ended | then about 0.5–0.8 s | | about 40 s after that (SDK `response-timeout` 30 s) |
+
+- **In-flight requests.** On a graceful stop the old ACTIVE finishes requests it already accepted (an in-flight 6-second request completed with 200 and ran once). On a crash or network loss those requests fail; **they are not retried** by HAProxy or the Console. Clients retry if the operation is safe to repeat. Requests an OUTBOUND Node was processing are cancelled when its connection moves.
+- **No failback.** When the old Console comes back it stays STANDBY until the current ACTIVE goes away.
+- **Short overlap.** If the lock session is terminated from outside while the old ACTIVE is still running, both may report ready for up to about 1.5 s until the old ACTIVE notices and fences itself. `balance first` keeps traffic on one Console in that window.
+
+## OUTBOUND Nodes
+
+- Use **`inframesh-node` 0.1.13 or later**. It sends a WebSocket ping with every heartbeat and reconnects when nothing arrives for `inframesh.node.outbound.response-timeout` (default `30s`). Keep the default; `0` disables it.
+- Older SDKs reconnect only when the TCP connection closes. A frozen or half-dead ACTIVE can leave them connected to it indefinitely, with no traffic.
+- Point `INFRAMESH_CONSOLE_URL` at HAProxy, never at one Console. After a failover the Node reconnects with the same Node ID and credential; no re-registration.
+- A pong only proves the TCP path and the Console process respond, not that this Console is ACTIVE; a STANDBY refuses the handshake and the SDK retries until it reaches the ACTIVE.
+
+## Shared PostgreSQL and Redis
+
+**Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:7.4` without persistence. They are single points of failure.
+
+**Your own** PostgreSQL / Redis: set `SPRING_DB_HOST`, `SPRING_DB_PORT`, `REDIS_HOST`, `REDIS_PORT` (and `REDIS_PASSWORD`) in `.env.ha` and start without `--profile bundled`. Their own failover (replicas, Sentinel, managed services) is outside InfraMesh. Set TCP keepalive on the PostgreSQL server too — without it a Console that disappears from the network keeps its lock until the operating system gives up (often hours), and no failover happens. Lower values detect faster but react to short network hiccups; detection time is roughly `idle + interval × count`.
+
+Effects of a store outage:
+
+- **PostgreSQL unavailable**: the ACTIVE loses its lock, fences and restarts; no Console is ACTIVE until PostgreSQL is back. A PostgreSQL failover therefore causes a Console failover.
+- **Redis unavailable or slow**: login and rate-limited APIs answer `503 RATE_LIMIT_UNAVAILABLE` (HA mode fails closed instead of skipping limits), and inference can block for about a minute per request until the Redis command times out. The Console stays ACTIVE.
+
+## Known Constraints
+
+- **Worker capacity after failover.** Capacity reservations of OUTBOUND requests held by the previous ACTIVE stay in Redis until `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` (300 s) after their last refresh. A Worker running at its configured concurrency can therefore answer `429` for up to about 5 minutes after a failover. Do **not** delete Redis keys to speed this up — the reservations may still belong to requests in progress.
+- **Redis command timeout.** See above; a shorter Redis timeout is planned separately.
+- Only one Console serves at a time — HA adds availability, not capacity.
+
+## Operations Runbook
+
+| Situation | Action |
+| --- | --- |
+| Planned switchover (maintenance of the ACTIVE's host) | `docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a` (graceful, finishes in-flight requests). Start it again later; it rejoins as STANDBY. |
+| A Console reports readiness 503, liveness 200 | Normal for the STANDBY. Check that exactly one Console answers 200. |
+| Neither Console answers readiness 200 | Check PostgreSQL reachability and the Console logs (`HA`, `advisory lock`). |
+| A Console keeps exiting and restarting | It is losing its lock connection: check the network and PostgreSQL between that Console and the database. |
+| The old ACTIVE is unreachable but may still be running | Wait for TCP keepalive to release its lock (about 25 s). Terminate its lock session only when you know it can no longer serve (host powered off, container killed). |
+| The ACTIVE is frozen (readiness times out, liveness times out, the container still runs) | Its lock is not released by itself. End the frozen container: `docker compose -f docker-compose.ha.yml --env-file .env.ha kill console-a`; `restart: unless-stopped` does not restart a killed container, so start it again afterwards. If it is resumed instead, it notices its expired check and fences itself before serving. |
+| Nodes stay disconnected after a failover | Check their SDK version (0.1.13+), `response-timeout`, and that they point at HAProxy. |
+
+**Changes that require stopping both Consoles** — the two must never run different versions, schemas or secrets:
+
+- Upgrading the Console image (every version change may include database migrations)
+- Rotating or changing `JWT_SECRET_KEY`, `ENCRYPTION_KEY` or other secrets
+- Changing database credentials or `INFRAMESH_HA_*` timing
+
+```bash
+docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a console-b
+# back up the database, then edit .env.ha (for example INFRA_CONSOLE_VERSION)
+docker compose -f docker-compose.ha.yml --env-file .env.ha up -d console-a
+# wait until console-a answers readiness 200 (migrations run here), then
+docker compose -f docker-compose.ha.yml --env-file .env.ha up -d console-b
+```
+
+The Console is unavailable between the stop and the first ready. Rolling upgrades (one Console at a time) are not supported.

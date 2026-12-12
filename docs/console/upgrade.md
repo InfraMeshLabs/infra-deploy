@@ -215,6 +215,10 @@ INFRA_CONSOLE_VERSION=latest
 
 With `latest`, `docker compose up -d` alone keeps using the image already on disk. Run `docker compose pull` to actually move to a newer release.
 
+### Active-Passive HA stack
+
+With `docker-compose.ha.yml`, stop **both** Consoles before changing the version and start one at a time — the two must never run different versions or schemas. See [High Availability — Operations Runbook](high-availability.md#operations-runbook). Rolling upgrades are not supported.
+
 ### Things to keep in mind
 
 - Never use `docker compose down -v` during an update; it deletes the database volume.

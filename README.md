@@ -115,6 +115,7 @@ Redis is not started by default — see [Redis](docs/console/installation.md#red
 | `redis` | `redis:7.4` | Optional, only started with `--profile affinity` or `--profile redis`. Holds Session Affinity and shared Worker Capacity state (TTL-based, no volume). |
 
 - Only the Console port is published to the host. Change it with `INFRA_CONSOLE_PORT` in `console/.env`.
+- For two Consoles in Active-Passive mode behind HAProxy use `console/docker-compose.ha.yml` instead — see [High Availability](docs/console/high-availability.md). It needs a Console release with HA (after 0.3.0).
 - Router and Worker nodes are not part of this stack. To run actual inference, deploy or connect them separately (see [Related Projects](#related-projects)).
 
 ## Configuration
@@ -183,6 +184,7 @@ See [Security](docs/console/security.md) and [HTTPS and Reverse Proxy](docs/cons
 | --- | --- |
 | [Docker Installation](docs/console/installation.md) | Docker Compose, Redis, runtime addresses, HTTPS, operations, backup |
 | [Configuration](docs/console/configuration.md) | Every Docker `.env` variable |
+| [High Availability](docs/console/high-availability.md) | Active-Passive Console pair behind HAProxy, health checks, failover, runbook |
 | [Upgrading](docs/console/upgrade.md) | Upgrading Docker deployments, moving a standalone installation to Docker, moving v0.2.x H2 data to PostgreSQL |
 | [Security](docs/console/security.md) | Network exposure, TLS, secrets |
 | [Standalone Installation](docs/console/standalone.md) / [Standalone Network Access](docs/console/standalone-network.md) | v0.3.0 standalone packages (suspended) — kept for existing installations and the H2 migration |
@@ -216,13 +218,17 @@ infra-deploy
 ├── README.md
 ├── console/
 │   ├── .env.example
-│   └── docker-compose.yml
+│   ├── docker-compose.yml
+│   ├── .env.ha.example        (Active-Passive HA)
+│   ├── docker-compose.ha.yml  (Active-Passive HA)
+│   └── haproxy/haproxy.cfg    (Active-Passive HA)
 └── docs/
     ├── releases.md
     └── console/
         ├── installation.md
         ├── configuration.md
         ├── upgrade.md
+        ├── high-availability.md
         ├── security.md
         ├── ollama-remote-access.md
         ├── standalone.md            (v0.3.0, suspended)
