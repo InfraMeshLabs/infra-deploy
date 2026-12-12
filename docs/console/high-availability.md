@@ -112,17 +112,72 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 
 **Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:7.4` without persistence. They are single points of failure.
 
-**Your own** PostgreSQL / Redis: set `SPRING_DB_HOST`, `SPRING_DB_PORT`, `REDIS_HOST`, `REDIS_PORT` (and `REDIS_PASSWORD`) in `.env.ha` and start without `--profile bundled`. Their own failover (replicas, Sentinel, managed services) is outside InfraMesh. Set TCP keepalive on the PostgreSQL server too — without it a Console that disappears from the network keeps its lock until the operating system gives up (often hours), and no failover happens. Lower values detect faster but react to short network hiccups; detection time is roughly `idle + interval × count`.
+**Your own** PostgreSQL / Redis: set `SPRING_DB_HOST`, `SPRING_DB_PORT`, `REDIS_HOST`, `REDIS_PORT` (and `REDIS_PASSWORD`) in `.env.ha` and start without `--profile bundled`. Their own failover (replicas, Sentinel, managed services) is outside InfraMesh; for connecting to your own Redis Sentinel see [Redis Sentinel](#redis-sentinel-your-own). Set TCP keepalive on the PostgreSQL server too — without it a Console that disappears from the network keeps its lock until the operating system gives up (often hours), and no failover happens. Lower values detect faster but react to short network hiccups; detection time is roughly `idle + interval × count`.
 
 Effects of a store outage:
 
 - **PostgreSQL unavailable**: the ACTIVE loses its lock, fences and restarts; no Console is ACTIVE until PostgreSQL is back. A PostgreSQL failover therefore causes a Console failover.
-- **Redis unavailable or slow**: login and rate-limited APIs answer `503 RATE_LIMIT_UNAVAILABLE` (HA mode fails closed instead of skipping limits), and inference can block for about a minute per request until the Redis command times out. The Console stays ACTIVE.
+- **Redis unavailable or slow**: login and rate-limited APIs answer `503 RATE_LIMIT_UNAVAILABLE` (HA mode fails closed instead of skipping limits). Inference to a Worker with a concurrency limit answers `429 WORKER_CAPACITY_EXCEEDED` - each Capacity command waits at most 1 s and each Session Affinity command at most 200 ms (per command, not per request), and a Worker is never called without a confirmed reservation. The Console stays ACTIVE.
+
+### Redis Sentinel (your own)
+
+Supported Redis setups: a single Redis (bundled or your own), or your own Redis Sentinel deployment. Redis Cluster is not supported. InfraMesh does not install, configure or monitor Sentinel; the Console only connects to it. Verified with Redis 7.4 (one master, one replica, three Sentinels, password authentication, no TLS) and a single Console in HA mode; one master failover was measured, see below.
+
+The HA compose file passes only the variables it lists, so Sentinel settings go into an override file next to it (values in `.env.ha`):
+
+```yaml
+# docker-compose.ha.sentinel.yml
+services:
+  console-a: &sentinel
+    environment:
+      SPRING_DATA_REDIS_SENTINEL_MASTER: ${REDIS_SENTINEL_MASTER}        # Sentinel master name, e.g. mymaster
+      SPRING_DATA_REDIS_SENTINEL_NODES: ${REDIS_SENTINEL_NODES}          # host1:26379,host2:26379,host3:26379
+      SPRING_DATA_REDIS_SENTINEL_PASSWORD: ${REDIS_SENTINEL_PASSWORD:-}  # the Sentinels' own password (their requirepass)
+      SPRING_DATA_REDIS_LETTUCE_READ_FROM: upstream                       # required - see below
+  console-b: *sentinel
+```
+
+```bash
+docker compose -f docker-compose.ha.yml -f docker-compose.ha.sentinel.yml --env-file .env.ha up -d   # without --profile bundled
+```
+
+- **Master name / nodes**: when `SPRING_DATA_REDIS_SENTINEL_MASTER` and `_NODES` are set, the Console connects through Sentinel and ignores `REDIS_HOST` / `REDIS_PORT`. List at least three Sentinels.
+- **Authentication is separate**: `REDIS_PASSWORD` is the password of the Redis master / replicas; `SPRING_DATA_REDIS_SENTINEL_PASSWORD` is the password of the Sentinels. ACL user names (`SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_SENTINEL_USERNAME`) exist but were not verified.
+- **`SPRING_DATA_REDIS_LETTUCE_READ_FROM=upstream` is required.** It keeps every read and write on the master and makes the Console follow Sentinel's failover announcements. Without it, a Console stays connected to a master that stopped responding (frozen process, lost network) until that connection breaks, and after the old master comes back it keeps writing there until Sentinel demotes it - those writes are lost. Set it only together with Sentinel, never for a single Redis.
+- **Addresses**: Sentinel hands out the master's address as the Sentinels see it. The Consoles must reach exactly that address - with Docker / NAT in between, configure `replica-announce-ip` / `sentinel announce-ip` on the Redis side.
+- **TLS** (`SPRING_DATA_REDIS_SSL_ENABLED`, `SPRING_DATA_REDIS_SSL_BUNDLE`) is available but not verified with Sentinel.
+- **Console HA**: both Consoles must use the same Sentinel settings. A Redis failover does not cause a Console failover (the HA lock is in PostgreSQL).
+
+During a master failover (measured once on one host - an environment result, not an SLA; Sentinel `down-after-milliseconds 3000`):
+
+| | Observed |
+|---|---|
+| Master stops responding → Sentinel promotes the replica | about 5 s |
+| Inference to a Worker with a concurrency limit | `429` until the Console reaches the new master (about 4 s after the promotion); the Worker is not called |
+| Session Affinity | skipped meanwhile (requests are routed normally), then used again |
+| Login / rate-limited APIs | `503 RATE_LIMIT_UNAVAILABLE`; shared counters are used again up to 30 s after recovery |
+| `/api/health/ready` | stays `200`; `/api/admin/health` reports Redis `DOWN` |
+| Old master returns | Sentinel demotes it; it answers `READONLY` to writes and the Console does not use it |
+
+**Consistency limits.** Sentinel replicates asynchronously, so writes the old master acknowledged shortly before it failed can be missing on the new master:
+
+- a lost **capacity reservation** lets that request keep running while its slot looks free - a Worker can briefly run more requests than its concurrency limit (at most the number of lost reservations, until those requests finish);
+- a lost **release** keeps a finished request's slot taken until its lease expires (`WORKER_CAPACITY_INFLIGHT_TTL`, 5 min) - do not delete keys to speed this up;
+- lost **rate-limit counters** briefly relax the limits; lost **Session Affinity** entries only cause a new Worker selection.
+
+Replica acknowledgement settings on the Redis servers narrow the window in which an isolated old master accepts writes; they do not make reservations strongly consistent. A candidate, not a default:
+
+```
+min-replicas-to-write 1
+min-replicas-max-lag 10
+```
+
+With these, a master that has had no replica for more than about 10 s refuses writes - the Console then answers `429` for Workers with a concurrency limit (it never runs them unreserved) and `503` for rate-limited APIs. Use them only with **at least two replicas**: with a single replica, the promoted master has no replica left until the old one rejoins, and refuses all writes.
 
 ## Known Constraints
 
 - **Worker capacity after failover.** Capacity reservations of OUTBOUND requests held by the previous ACTIVE stay in Redis until `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` (300 s) after their last refresh. A Worker running at its configured concurrency can therefore answer `429` for up to about 5 minutes after a failover. Do **not** delete Redis keys to speed this up — the reservations may still belong to requests in progress.
-- **Redis command timeout.** See above; a shorter Redis timeout is planned separately.
+- **Redis is a single point of failure unless you run your own Sentinel** ([Redis Sentinel](#redis-sentinel-your-own)). The bundled Redis has no replica and no persistence: restarting it drops all capacity reservations, so Workers can briefly exceed their concurrency limit.
 - Only one Console serves at a time — HA adds availability, not capacity.
 - **HAProxy is a single point of failure.** If it stops, nothing reaches either Console (`restart: unless-stopped` restarts a crashed HAProxy). For load balancer redundancy run two load balancers with a floating address (for example keepalived / VRRP) or a managed load balancer that meets the [contract](#load-balancer-contract); this is outside this stack.
 - **One Docker host is not host redundancy.** `docker-compose.ha.yml` runs everything on one host, so it protects against a Console process failure, not against losing the host, its disk or its network. Protection against host failure needs the Consoles (and PostgreSQL / Redis) on separate hosts, with your own orchestration.
