@@ -1,0 +1,150 @@
+# InfraMesh Console - Active-Passive HA stack (two Consoles behind HAProxy).
+# The single-Console stack (docker-compose.yml) is unchanged and remains the default deployment.
+#
+#   cp .env.ha.example .env.ha                                            # then fill in the required values
+#   docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled up -d   # with the bundled PostgreSQL / Redis
+#   docker compose -f docker-compose.ha.yml --env-file .env.ha up -d                     # with your own PostgreSQL / Redis
+#
+# Exactly one Console is ACTIVE at a time (PostgreSQL advisory lock); the other is STANDBY and answers 503 on
+# /api/health/ready, which is normal. HAProxy sends traffic only to the Console that answers 200 there.
+# This is Console failover only: the bundled PostgreSQL and Redis are single containers shared by both Consoles - they are
+# not highly available. For PostgreSQL / Redis HA use your own managed or clustered services (their failover is not managed
+# by InfraMesh). Requires a Console release with Active-Passive HA - see docs/console/high-availability.md.
+name: inframesh-console-ha
+
+x-console: &console
+  image: ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:?INFRA_CONSOLE_VERSION is required - a Console release with Active-Passive HA}
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  environment:
+    SPRING_DB_HOST: ${SPRING_DB_HOST:-postgres}
+    SPRING_DB_PORT: ${SPRING_DB_PORT:-5432}
+    SPRING_DB_USERNAME: ${POSTGRES_USER:?POSTGRES_USER is required}
+    SPRING_DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    SPRING_DB_SOCKET_TIMEOUT: ${SPRING_DB_SOCKET_TIMEOUT:-300}
+    REDIS_HOST: ${REDIS_HOST:-redis}
+    REDIS_PORT: ${REDIS_PORT:-6379}
+    REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    # Both Consoles must use the same secrets, the same image version and the same database.
+    JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+    INFRA_ADMIN_USERNAME: ${INFRA_ADMIN_USERNAME:-admin}
+    INFRA_ADMIN_PASSWORD: ${INFRA_ADMIN_PASSWORD:?INFRA_ADMIN_PASSWORD is required}
+    INFRA_ADMIN_NICKNAME: ${INFRA_ADMIN_NICKNAME:-admin}
+    INFRA_ADMIN_EMAIL: ${INFRA_ADMIN_EMAIL:-admin@infra-console.local}
+    ALLOWED_ORIGIN_PATTERNS: ${ALLOWED_ORIGIN_PATTERNS:-http://localhost:${INFRA_CONSOLE_PORT:-8080}}
+    # X-Forwarded-* is honoured only from HAProxy (fixed address below) - client IPs reach Rate Limiting and logs.
+    INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-172.30.250.10/32}
+    # Active-Passive HA. The shared state below must be in Redis - the Console refuses to start otherwise.
+    INFRAMESH_HA_MODE: active-passive
+    INFRAMESH_HA_CHECK_INTERVAL: ${INFRAMESH_HA_CHECK_INTERVAL:-2s}
+    INFRAMESH_HA_CHECK_TIMEOUT: ${INFRAMESH_HA_CHECK_TIMEOUT:-1s}
+    INFRAMESH_HA_ACTIVE_VALIDITY: ${INFRAMESH_HA_ACTIVE_VALIDITY:-5s}
+    WORKER_CAPACITY_MODE: REDIS
+    RATE_LIMIT_MODE: REDIS
+    INFRAMESH_SESSION_AFFINITY_ENABLED: "true"
+    INFRAMESH_SESSION_AFFINITY_TTL: ${INFRAMESH_SESSION_AFFINITY_TTL:-30m}
+    WORKER_CAPACITY_INFLIGHT_TTL: ${WORKER_CAPACITY_INFLIGHT_TTL:-5m}
+    WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD: ${WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD:-300s}
+    JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
+    JWT_REFRESH_TOKEN_EXPRATION: ${JWT_REFRESH_TOKEN_EXPRATION:-1209600000}
+    NODE_OUTBOUND_REQUEST_TIMEOUT: ${NODE_OUTBOUND_REQUEST_TIMEOUT:-60s}
+    NODE_OUTBOUND_HEARTBEAT_TIMEOUT: ${NODE_OUTBOUND_HEARTBEAT_TIMEOUT:-30s}
+    NODE_OUTBOUND_STREAM_IDLE_TIMEOUT: ${NODE_OUTBOUND_STREAM_IDLE_TIMEOUT:-60s}
+    NODE_REGISTRATION_TOKEN_TTL: ${NODE_REGISTRATION_TOKEN_TTL:-10m}
+    INFERENCE_MAX_REQUEST_BODY_SIZE: ${INFERENCE_MAX_REQUEST_BODY_SIZE:-10MB}
+    AUDIT_RETENTION_ENABLED: ${AUDIT_RETENTION_ENABLED:-true}
+    AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-180}
+    AUDIT_RETENTION_BATCH_SIZE: ${AUDIT_RETENTION_BATCH_SIZE:-1000}
+    REQUEST_LOG_RETENTION_ENABLED: ${REQUEST_LOG_RETENTION_ENABLED:-true}
+    REQUEST_LOG_RETENTION_DAYS: ${REQUEST_LOG_RETENTION_DAYS:-30}
+    REQUEST_LOG_RETENTION_BATCH_SIZE: ${REQUEST_LOG_RETENTION_BATCH_SIZE:-1000}
+  depends_on:
+    postgres:
+      condition: service_healthy
+      required: false
+    redis:
+      condition: service_healthy
+      required: false
+  healthcheck:
+    # Liveness only. A STANDBY Console is healthy (its readiness is 503 by design) and must not be restarted.
+    # A Console that loses the active role exits by itself; restart: unless-stopped brings it back as STANDBY.
+    test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/health/live"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 90s
+  networks:
+    - console-ha
+
+services:
+  console-a: *console
+  console-b: *console
+
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION:-3.2-alpine}
+    restart: unless-stopped
+    ports:
+      # Frontend, REST API, inference (incl. SSE) and the OUTBOUND Node WebSocket - point browsers, clients and Nodes here.
+      - "${INFRA_CONSOLE_PORT:-8080}:8080"
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      console-ha:
+        ipv4_address: ${HAPROXY_IP:-172.30.250.10}
+
+  # Bundled shared stores (--profile bundled) - one PostgreSQL and one Redis for both Consoles. Not highly available.
+  postgres:
+    image: postgres:16
+    profiles: ["bundled"]
+    restart: unless-stopped
+    # TCP keepalive lets PostgreSQL notice a Console that became unreachable and release its HA lock session
+    # (recommended defaults, verified: about 25 seconds; tune for your network - see docs/console/high-availability.md).
+    command:
+      - postgres
+      - -c
+      - tcp_keepalives_idle=${PG_TCP_KEEPALIVES_IDLE:-10}
+      - -c
+      - tcp_keepalives_interval=${PG_TCP_KEEPALIVES_INTERVAL:-5}
+      - -c
+      - tcp_keepalives_count=${PG_TCP_KEEPALIVES_COUNT:-3}
+    environment:
+      POSTGRES_DB: infra_mesh
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - console-ha
+
+  redis:
+    image: redis:7.4
+    profiles: ["bundled"]
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
+    # Capacity leases, Session Affinity and Rate Limit counters - TTL based, nothing is written to disk.
+    command: ["sh", "-c", "exec redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - console-ha
+
+networks:
+  console-ha:
+    ipam:
+      config:
+        - subnet: ${INFRAMESH_HA_SUBNET:-172.30.250.0/24}
+
+volumes:
+  postgres-data:
