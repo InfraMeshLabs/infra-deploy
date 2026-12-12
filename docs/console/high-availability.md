@@ -3,6 +3,8 @@
 Two Consoles share one PostgreSQL and one Redis behind HAProxy. Exactly one Console is **ACTIVE** and serves all traffic; the other is **STANDBY** and takes over when the ACTIVE stops, crashes or loses its database session. This is Console failover only.
 
 > **Availability.** Active-Passive HA ships with a Console release after 0.3.0; 0.3.0 does not include it. `docker-compose.ha.yml` refuses to start without an explicit `INFRA_CONSOLE_VERSION`. The single-Console stack (`docker-compose.yml`) is unchanged and remains the default.
+>
+> **Never run this stack with a Console version without HA** (0.3.0 or earlier). Such a Console ignores `INFRAMESH_HA_MODE`, so both Consoles serve at the same time against one database. Check the release notes for HA support before setting `INFRA_CONSOLE_VERSION`.
 
 Not covered: Active-Active (both Consoles serving), high availability of PostgreSQL or Redis themselves, and any load balancer other than the configuration below.
 
@@ -80,6 +82,7 @@ docker compose -f docker-compose.ha.yml --env-file .env.ha exec console-a curl -
 | **No automatic retry or redispatch** | A request may already have run on a Worker; replaying it on the other Console runs it twice | `retries 0`, `retry-on none` |
 | Do not answer WebSocket pings itself | SDK 0.1.13 detects an unresponsive Console from missing replies | HAProxy tunnels frames unchanged |
 | Forward client address, trusted by the Console | Rate Limiting and logs use the real client IP | `option forwardfor` + `INFRAMESH_TRUSTED_PROXIES` |
+| Overwrite `X-Forwarded-Proto` / `-Port` / `-Host` | The Console trusts these from the load balancer; a client-sent value must not pass through | `http-request set-header ...` |
 
 A load balancer that only marks a backend down after failed client requests (passive checks, as in nginx open source) does not meet the first requirement: it would send traffic to the STANDBY. TLS can be terminated in front of HAProxy or in HAProxy itself; then set `X-Forwarded-Proto https`.
 
@@ -121,6 +124,8 @@ Effects of a store outage:
 - **Worker capacity after failover.** Capacity reservations of OUTBOUND requests held by the previous ACTIVE stay in Redis until `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` (300 s) after their last refresh. A Worker running at its configured concurrency can therefore answer `429` for up to about 5 minutes after a failover. Do **not** delete Redis keys to speed this up — the reservations may still belong to requests in progress.
 - **Redis command timeout.** See above; a shorter Redis timeout is planned separately.
 - Only one Console serves at a time — HA adds availability, not capacity.
+- **HAProxy is a single point of failure.** If it stops, nothing reaches either Console (`restart: unless-stopped` restarts a crashed HAProxy). For load balancer redundancy run two load balancers with a floating address (for example keepalived / VRRP) or a managed load balancer that meets the [contract](#load-balancer-contract); this is outside this stack.
+- **One Docker host is not host redundancy.** `docker-compose.ha.yml` runs everything on one host, so it protects against a Console process failure, not against losing the host, its disk or its network. Protection against host failure needs the Consoles (and PostgreSQL / Redis) on separate hosts, with your own orchestration.
 
 ## Operations Runbook
 
