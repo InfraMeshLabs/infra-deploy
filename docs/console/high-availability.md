@@ -121,9 +121,9 @@ Effects of a store outage:
 
 ### Redis Sentinel (your own)
 
-Supported Redis setups: a single Redis (bundled or your own), or your own Redis Sentinel deployment. Redis Cluster is not supported. InfraMesh does not install, configure or monitor Sentinel; the Console only connects to it. Verified with Redis 7.4 (one master, one replica, three Sentinels, password authentication, no TLS) and a single Console in HA mode; one master failover was measured, see below.
+Supported Redis setups: a single Redis (bundled or your own), or your own Redis Sentinel deployment. Redis Cluster is not supported. InfraMesh does not install, configure or monitor Sentinel; the Console only connects to it. Verified with Redis 7.4 (one master, one replica, three Sentinels, password authentication for the data nodes and the Sentinels, database 0) and a single Console in HA mode: capacity, lease renewal, Session Affinity (including the admin screen), rate limiting, health, and one master failover (see below). Not verified: TLS, ACL user names, Sentinel host names, NAT, and two Consoles connected at the same time.
 
-The HA compose file passes only the variables it lists, so Sentinel settings go into an override file next to it (values in `.env.ha`):
+The HA compose file passes only the variables it lists - adding Sentinel variables to `.env.ha` alone has **no effect**. Put them into an override file next to it, which hands the same values to both Consoles (values in `.env.ha`, never in the override file):
 
 ```yaml
 # docker-compose.ha.sentinel.yml
@@ -143,7 +143,7 @@ docker compose -f docker-compose.ha.yml -f docker-compose.ha.sentinel.yml --env-
 
 - **Master name / nodes**: when `SPRING_DATA_REDIS_SENTINEL_MASTER` and `_NODES` are set, the Console connects through Sentinel and ignores `REDIS_HOST` / `REDIS_PORT`. List at least three Sentinels.
 - **Authentication is separate**: `REDIS_PASSWORD` is the password of the Redis master / replicas; `SPRING_DATA_REDIS_SENTINEL_PASSWORD` is the password of the Sentinels. ACL user names (`SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_SENTINEL_USERNAME`) exist but were not verified.
-- **`SPRING_DATA_REDIS_LETTUCE_READ_FROM=upstream` is required.** It keeps every read and write on the master and makes the Console follow Sentinel's failover announcements. Without it, a Console stays connected to a master that stopped responding (frozen process, lost network) until that connection breaks, and after the old master comes back it keeps writing there until Sentinel demotes it - those writes are lost. Set it only together with Sentinel, never for a single Redis.
+- **`SPRING_DATA_REDIS_LETTUCE_READ_FROM=upstream` is required.** It keeps every read and write on the master and makes the Console follow Sentinel's failover announcements. Without it, a Console stays connected to a master that stopped responding (frozen process, lost network) until that connection breaks, and after the old master comes back it keeps writing there until Sentinel demotes it - those writes are lost. Set it only together with Sentinel, never for a single Redis. It does not rule out every split-brain: it was verified for a master that stops responding and later returns, not for a network split in which a Console still reaches the old master but no Sentinel.
 - **Addresses**: Sentinel hands out the master's address as the Sentinels see it. The Consoles must reach exactly that address - with Docker / NAT in between, configure `replica-announce-ip` / `sentinel announce-ip` on the Redis side.
 - **TLS** (`SPRING_DATA_REDIS_SSL_ENABLED`, `SPRING_DATA_REDIS_SSL_BUNDLE`) is available but not verified with Sentinel.
 - **Console HA**: both Consoles must use the same Sentinel settings. A Redis failover does not cause a Console failover (the HA lock is in PostgreSQL).
@@ -157,7 +157,7 @@ During a master failover (measured once on one host - an environment result, not
 | Session Affinity | skipped meanwhile (requests are routed normally), then used again |
 | Login / rate-limited APIs | `503 RATE_LIMIT_UNAVAILABLE`; shared counters are used again up to 30 s after recovery |
 | `/api/health/ready` | stays `200`; `/api/admin/health` reports Redis `DOWN` |
-| Old master returns | Sentinel demotes it; it answers `READONLY` to writes and the Console does not use it |
+| Old master returns | Sentinel demotes it; it answers `READONLY` to writes. The Console did not use it in this test |
 
 **Consistency limits.** Sentinel replicates asynchronously, so writes the old master acknowledged shortly before it failed can be missing on the new master:
 
