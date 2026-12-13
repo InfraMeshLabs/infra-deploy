@@ -144,11 +144,11 @@ The command syntax may differ between Tailscale versions. Check `tailscale serve
 
 The Compose stack publishes only the Console port (`INFRA_CONSOLE_PORT`, default `8080`) on all host interfaces. PostgreSQL and Redis are not published. Restrict access to the Console port with your firewall or security groups, and put a reverse proxy in front for HTTPS.
 
-The Console uses forwarded headers (`Forwarded`, `X-Forwarded-*`) to determine the original request scheme, which also decides whether refresh token cookies get the `Secure` attribute. It does not check which client sent these headers. When deploying the Console behind a reverse proxy:
+The Console uses `X-Forwarded-*` headers to determine the original request scheme (which decides whether refresh token cookies get the `Secure` attribute) and the client IP (used by rate limiting), but only on connections that come directly from an address in `INFRAMESH_TRUSTED_PROXIES` (default: none). These headers from any other connection, and `Forwarded`, are ignored. When deploying the Console behind a reverse proxy:
 
-- Restrict direct access to the Console port so that clients cannot bypass the reverse proxy. This matters even with a correctly configured proxy.
-- Configure the reverse proxy to overwrite `Forwarded` and `X-Forwarded-*` headers supplied by clients instead of passing them through.
-- Set the appropriate forwarded headers, including `X-Forwarded-Proto: https`, when the proxy terminates TLS.
+- List only the proxy's own address in `INFRAMESH_TRUSTED_PROXIES` (`/32`), never a network range.
+- Restrict direct access to the Console port so that clients cannot bypass the reverse proxy.
+- Configure the reverse proxy to set `X-Forwarded-Proto: https` when it terminates TLS and to overwrite `X-Forwarded-*` values supplied by clients.
 
 See [HTTPS and Reverse Proxy](installation.md#https-and-reverse-proxy).
 

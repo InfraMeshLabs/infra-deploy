@@ -169,11 +169,27 @@ Nginx / Caddy / Traefik / Load Balancer   (terminates TLS)
 InfraMesh Console :8080
 ```
 
+For any deployment that other users or networks reach, use HTTPS. The Console does not refuse plain HTTP (local and closed-network use), but over HTTP the login password, tokens and the refresh token cookie travel unencrypted.
+
+The Console only honours `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` on connections that come **directly** from an address listed in `INFRAMESH_TRUSTED_PROXIES`. The default is empty: no proxy is trusted, private and loopback addresses are not trusted automatically, and these headers from any other connection are ignored. RFC 7239 `Forwarded` and `X-Forwarded-Prefix` are not supported.
+
 The proxy must:
 
-- Set and forward the `X-Forwarded-*` headers, especially `X-Forwarded-Proto: https`. The Console uses them (`server.forward-headers-strategy=framework`) to recognize the original HTTPS request and mark the refresh token cookie as `Secure`; without them, the cookie is issued without `Secure`.
-- Overwrite any `Forwarded` / `X-Forwarded-*` headers sent by clients instead of passing them through. The Console accepts these headers from whoever connects to it, so also make sure clients cannot reach the Console port directly, bypassing the proxy (the Compose stack publishes it on all host interfaces).
+- Terminate TLS and send `X-Forwarded-Proto: https` and `X-Forwarded-For`, overwriting any `X-Forwarded-Proto` / `X-Forwarded-Host` / `X-Forwarded-Port` the client sent (append to `X-Forwarded-For`; the Console reads it from the right).
+- Be listed in `INFRAMESH_TRUSTED_PROXIES` in `console/.env` with the address the Console sees it connect from - comma-separated CIDR, a single address as `/32` (IPv6 `/128`). A value without `/` is read as a regular expression, and an invalid value stops the Console from starting. List only your real proxy; never a whole network range or `0.0.0.0/0`, since every address listed can set the client IP and the HTTPS flag.
 - Pass WebSocket upgrades for `/ws/v1/nodes/connect` (used by OUTBOUND Worker/Router nodes) and keep idle connections open longer than the node heartbeat interval (10 seconds by default).
+
+With this in place the refresh token cookie is issued as `HttpOnly; Secure; SameSite=Lax` (path `/api/auth`) and token refresh works over HTTPS. Without `INFRAMESH_TRUSTED_PROXIES`, sign-in still works behind an HTTPS proxy but the cookie has no `Secure` attribute - set it when you upgrade from a release that trusted these headers from any client. A client that connects to the Console directly cannot turn `Secure` on or change its client IP by sending these headers.
+
+Where the proxy runs decides what to list:
+
+- **Proxy container in the same Compose network**: give it a fixed address and list that address as `/32`. Listing the network range would let any container in it (for example a Worker) forge the headers.
+- **Proxy on the Docker host**: the Console sees the Docker network gateway address. Then publish the Console port only on loopback (`127.0.0.1:${INFRA_CONSOLE_PORT}:8080` in `docker-compose.yml` or an override file), so that nothing else reaches the Console through the same gateway address.
+- Either way, make sure clients cannot reach the Console port directly, bypassing the proxy (by default the Compose stack publishes it on all host interfaces).
+
+In the browser, tabs of the same Console coordinate sign-in, refresh and sign-out with the Web Locks API, which browsers only offer on secure origins (HTTPS or `localhost`). Over plain HTTP from another host the Console still works and resolves concurrent refreshes on the server side.
+
+For the Active-Passive stack (`docker-compose.ha.yml`) see [High Availability](high-availability.md): there HAProxy is the trusted proxy and TLS is terminated in front of it or in it.
 
 OUTBOUND nodes connect to the same port as everything else:
 
