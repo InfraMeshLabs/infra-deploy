@@ -131,7 +131,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     # Capacity leases, Session Affinity and Rate Limit counters - TTL based, nothing is written to disk.
-    command: ["sh", "-c", "exec redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

@@ -41,6 +41,9 @@ services:
       INFRA_ADMIN_NICKNAME: ${INFRA_ADMIN_NICKNAME:-admin}
       INFRA_ADMIN_EMAIL: ${INFRA_ADMIN_EMAIL:-admin@infra-console.local}
       ALLOWED_ORIGIN_PATTERNS: ${ALLOWED_ORIGIN_PATTERNS:-http://localhost:${INFRA_CONSOLE_PORT:-8080}}
+      # Reverse proxy addresses whose X-Forwarded-* the Console honours (comma-separated CIDR, /32 for one IP). Empty = none.
+      # Behind an HTTPS proxy this is required for the Secure refresh cookie. See docs/console/installation.md#https-and-reverse-proxy.
+      INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
       JWT_REFRESH_TOKEN_EXPRATION: ${JWT_REFRESH_TOKEN_EXPRATION:-1209600000}
       NODE_OUTBOUND_REQUEST_TIMEOUT: ${NODE_OUTBOUND_REQUEST_TIMEOUT:-60s}
@@ -102,7 +105,7 @@ services:
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     # Redis only holds Session Affinity state and, with WORKER_CAPACITY_MODE=REDIS, Worker in-flight reservations.
     # Both are TTL-based and rebuilt on the next request, so nothing is written to disk (no volume).
-    command: ["sh", "-c", "exec redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
