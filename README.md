@@ -112,7 +112,7 @@ Redis is not started by default — see [Redis](docs/console/installation.md#red
 | --- | --- | --- |
 | `console` | `ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.3.0}` | Frontend, REST API and Node WebSocket on HTTP `:8080`. Runs with the `prod` profile. |
 | `postgres` | `postgres:16` | Database `infra_mesh`. Data persisted in the `postgres-data` volume. |
-| `redis` | `redis:7.4` | Optional, only started with `--profile affinity` or `--profile redis`. Holds Session Affinity and shared Worker Capacity state (TTL-based, no volume). |
+| `redis` | `redis:8.10.3` | Optional, only started with `--profile affinity` or `--profile redis`. Holds Session Affinity and shared Worker Capacity state (TTL-based, no volume). |
 
 - Only the Console port is published to the host. Change it with `INFRA_CONSOLE_PORT` in `console/.env`.
 - For two Consoles in Active-Passive mode behind HAProxy use `console/docker-compose.ha.yml` instead — see [High Availability](docs/console/high-availability.md). It needs a Console release with HA (after 0.3.0).

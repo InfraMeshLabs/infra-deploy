@@ -124,7 +124,7 @@ services:
       - console-ha
 
   redis:
-    image: redis:7.4
+    image: redis:8.10.3
     profiles: ["bundled"]
     restart: unless-stopped
     environment:

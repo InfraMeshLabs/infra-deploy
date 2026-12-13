@@ -26,6 +26,8 @@ services:
       SPRING_DB_PORT: 5432
       SPRING_DB_USERNAME: ${POSTGRES_USER:?POSTGRES_USER is required}
       SPRING_DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      # Upper bound (seconds) for waiting on a response over an open DB connection. 0 = no limit. Restart to apply.
+      SPRING_DB_SOCKET_TIMEOUT: ${SPRING_DB_SOCKET_TIMEOUT:-300}
       # Global Session Affinity. The Console only connects to Redis when this is true - enable it together with the affinity profile.
       INFRAMESH_SESSION_AFFINITY_ENABLED: ${INFRAMESH_SESSION_AFFINITY_ENABLED:-false}
       INFRAMESH_SESSION_AFFINITY_TTL: ${INFRAMESH_SESSION_AFFINITY_TTL:-30m}
@@ -91,7 +93,7 @@ services:
 
   # Optional - only started with --profile affinity (Session Affinity) or --profile redis (shared Worker Capacity).
   redis:
-    image: redis:7.4
+    image: redis:8.10.3
     profiles: ["affinity", "redis"]
     restart: unless-stopped
     environment:

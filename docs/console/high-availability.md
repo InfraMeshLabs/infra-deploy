@@ -110,7 +110,7 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 
 ## Shared PostgreSQL and Redis
 
-**Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:7.4` without persistence. They are single points of failure.
+**Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:8.10.3` without persistence. They are single points of failure.
 
 **Your own** PostgreSQL / Redis: set `SPRING_DB_HOST`, `SPRING_DB_PORT`, `REDIS_HOST`, `REDIS_PORT` (and `REDIS_PASSWORD`) in `.env.ha` and start without `--profile bundled`. Their own failover (replicas, Sentinel, managed services) is outside InfraMesh; for connecting to your own Redis Sentinel see [Redis Sentinel](#redis-sentinel-your-own). Set TCP keepalive on the PostgreSQL server too — without it a Console that disappears from the network keeps its lock until the operating system gives up (often hours), and no failover happens. Lower values detect faster but react to short network hiccups; detection time is roughly `idle + interval × count`.
 
