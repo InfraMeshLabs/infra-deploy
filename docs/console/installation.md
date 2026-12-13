@@ -189,6 +189,12 @@ Where the proxy runs decides what to list:
 
 In the browser, tabs of the same Console coordinate sign-in, refresh and sign-out with the Web Locks API, which browsers only offer on secure origins (HTTPS or `localhost`). Over plain HTTP from another host the Console still works and resolves concurrent refreshes on the server side.
 
+### One host name per independent Console
+
+Browser cookies are scoped to the host name, **not the port**. Two independent Consoles (each with its own database and `JWT_SECRET_KEY`) on the same host name with different ports - for example `localhost:8080` and `localhost:8081`, or a test Console next to a production one - share one `refresh_token` cookie (same name, same path `/api/auth`). Signing in to one replaces the other's cookie; when the other Console's access token expires, its refresh is refused (`401`) and the user is sent back to the sign-in page. This was reproduced locally with two Consoles on `localhost`; it is not specific to any frontend build.
+
+Give each independent Console its own host name (for example `console.example.com` and `console-test.example.com`, or `console-a.localhost` / `console-b.localhost` locally). This is about separate Consoles only: the Consoles of one Active-Passive deployment are reached through one address and are covered in [High Availability](high-availability.md). The cookie name, path and attributes are not configurable and are not changed for this.
+
 For the Active-Passive stack (`docker-compose.ha.yml`) see [High Availability](high-availability.md): there HAProxy is the trusted proxy and TLS is terminated in front of it or in it.
 
 OUTBOUND nodes connect to the same port as everything else:
