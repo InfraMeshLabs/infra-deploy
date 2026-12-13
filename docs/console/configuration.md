@@ -54,7 +54,9 @@ Important:
 | `JWT_REFRESH_TOKEN_EXPRATION` | `1209600000` | Refresh token lifetime (ms). The spelling matches the Console setting. |
 | `NODE_OUTBOUND_REQUEST_TIMEOUT` | `60s` | How long to wait for an OUTBOUND Worker response |
 | `NODE_OUTBOUND_HEARTBEAT_TIMEOUT` | `30s` | OUTBOUND Node heartbeat timeout |
+| `NODE_OUTBOUND_HEALTH_TIMEOUT` | `90s` | A connected OUTBOUND Node is marked offline when no HEALTH arrives for this long. The connection stays |
 | `NODE_OUTBOUND_STREAM_IDLE_TIMEOUT` | `60s` | Maximum silence between OUTBOUND streaming chunks |
+| `NODE_OUTBOUND_MAX_TEXT_MESSAGE_SIZE` | `16MB` (16 MiB) | Largest single message (whole UTF-8 message, e.g. a long Worker answer) an OUTBOUND Node may send. A larger message closes that connection with WebSocket 1009; requests in progress on it fail with `WORKER_CONNECTION_FAILED` and their capacity is returned as for any lost OUTBOUND connection (after the Worker ends or the termination grace period). Messages are not preallocated, but each large message being received uses heap roughly a few times its size, so memory grows with how many arrive at once. The highest accepted value is a technical limit, not a safe operating value. No unlimited value |
 | `NODE_REGISTRATION_TOKEN_TTL` | `10m` | Node Registration Token lifetime |
 | `WORKER_CAPACITY_INFLIGHT_TTL` | `5m` | Worker In-Flight reservation lease |
 | `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` | `300s` | How long a non-streaming request to an OUTBOUND Worker keeps its capacity slot after the client side has ended (timeout, interruption or lost connection) while the Console waits for the Worker to report that it finished. If the Worker does not report within this time, the slot is released with a warning; the Worker may still be running. Must be greater than zero. |
