@@ -239,4 +239,60 @@ docker compose up -d
 - A backup is only usable together with the same `ENCRYPTION_KEY`. Keep `.env` (or at least `ENCRYPTION_KEY` and `JWT_SECRET_KEY`) with your backups, and store both securely.
 - `backup.sql` contains account data and encrypted keys. Do not commit or share it.
 
+## Rotating ENCRYPTION_KEY
+
+Available in Console releases **after 0.3.0** - the 0.3.0 image and earlier do not contain this command; with them, do not change `ENCRYPTION_KEY` once data exists.
+
+`ENCRYPTION_KEY` encrypts one kind of stored value: the API Key of each Router / Worker node (`node.api_key`). Passwords, Member API Keys, node credentials, registration and refresh tokens are hashes and `JWT_SECRET_KEY` is a signing key - none of them depend on this key and the command does not change them. The node API Keys keep their values, so nothing changes on your Routers and Workers.
+
+How the command works:
+
+- It runs offline, while **every** Console using the database is stopped. If any other session is connected to the database it changes nothing and stops.
+- It is one transaction: every value is decrypted with the current key, re-encrypted with the new key and read back with the new key before it commits. Any value that cannot be decrypted, any damaged value or database error rolls everything back - there is never a partly rotated database. Values that cannot be decrypted are never deleted or replaced.
+- Keys are read only from environment variables - `ENCRYPTION_KEY` (the current key, from `.env`) and `NEW_ENCRYPTION_KEY` - never from command arguments. It prints counts and the result only. A new key equal to the current one, or a publicly known development key, is refused.
+- It does not start the Console application (no web server, schedulers, migrations or node connections). Exit code 0 = success, 1 = failure (nothing changed), 2 = usage error.
+
+Run from the `console/` directory:
+
+```bash
+# 1. Stop the Console (and every other Console using the same database)
+docker compose stop console
+
+# 2. Back up, and keep the CURRENT key with this backup - the backup can only be read with it
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" infra_mesh' > backup-before-key-rotation.sql
+
+# 3. Enter the new key without echoing it or saving it in shell history (create it with: openssl rand -base64 32)
+read -rs NEW_ENCRYPTION_KEY && export NEW_ENCRYPTION_KEY
+
+# 4. Dry run - changes nothing; checks that every value decrypts with the current key and re-encrypts with the new one
+docker compose run --rm --no-deps -e NEW_ENCRYPTION_KEY --entrypoint java console \
+  -cp /app/infra-console.jar -Dloader.main=koboolean.bootstrap.EncryptionKeyRotation \
+  org.springframework.boot.loader.launch.PropertiesLauncher --dry-run
+
+# 5. Rotate - the same command without --dry-run. Expect "re-encrypted and verified" and "OK: committed"
+docker compose run --rm --no-deps -e NEW_ENCRYPTION_KEY --entrypoint java console \
+  -cp /app/infra-console.jar -Dloader.main=koboolean.bootstrap.EncryptionKeyRotation \
+  org.springframework.boot.loader.launch.PropertiesLauncher
+
+# 6. Put the new key into ENCRYPTION_KEY in .env (keep the old key with the step-2 backup), then clear the shell variable
+unset NEW_ENCRYPTION_KEY
+
+# 7. Start the Console and check that DIRECT nodes are online again (node detail / runtime status, or an inference request)
+docker compose up -d console
+```
+
+For the Active-Passive stack, stop **both** Consoles first (`docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a console-b`), run steps 4 and 5 with `docker compose -f docker-compose.ha.yml --env-file .env.ha run --rm --no-deps -e NEW_ENCRYPTION_KEY --entrypoint java console-a ...`, put the new key into `.env.ha` (both Consoles read it) and start the Consoles one at a time as in [High Availability](high-availability.md). With your own PostgreSQL, back it up with your usual tooling.
+
+If something goes wrong:
+
+- Step 4 or 5 ends with `FAILED: ... nothing was changed` (or `rolled back`): the database is unchanged. Leave `.env` as it is and start the Console again after fixing the reported cause (key format, another session, or the id of the node that could not be decrypted).
+- **The result is unclear** - step 5 lost its database connection right after committing (`could not roll back`, no output, the terminal or container was interrupted): do not assume nothing changed. Keep the Console stopped, make sure both keys are stored safely, and run the step-4 dry run again:
+  - `DRY RUN: ... N row(s)`: still on the old key - nothing was committed. Repeat step 5, or start the Console with `.env` unchanged.
+  - `already encrypted with NEW_ENCRYPTION_KEY`: it was committed - continue with steps 6 and 7.
+  - `0 row(s)`: there are no nodes, so no key can be confirmed (and nothing changed) - choose the key to keep and put it into `.env`.
+  - Anything else (`wrong key or damaged value`, another session, a database error): it cannot be decided yet - do not start the Console until the cause is fixed.
+  Restore the step-2 backup only if you decide to and the state cannot be determined (restoring returns to the old key).
+- After step 5 succeeded the database can only be read with the new key. **Starting the Console with the old key is not a rollback**: it starts, but DIRECT node calls fail because the node API Keys cannot be decrypted. To go back, rotate in the other direction (`ENCRYPTION_KEY` = new key, `NEW_ENCRYPTION_KEY` = old key), or restore the step-2 backup together with the old key. If the new key is lost, only the backup with the old key remains.
+- Keep the old key as long as you keep backups taken with it; destroy it together with those backups.
+
 To update the Console, see [upgrade.md](upgrade.md).

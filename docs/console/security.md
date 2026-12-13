@@ -198,7 +198,7 @@ Recommendations:
 - Never commit or share `.env`, `standalone.yml`, `secrets.yml`, database files or database dumps. `.env` is ignored by Git in this repository.
 - Keep backups of `INFRAMESH_HOME/config/`, database dumps (`backup.sql`, `pg_dump` files) and `.env` in a location only you or your operators can read.
 - Use strong, unique passwords for administrator accounts.
-- Never change the encryption key once data exists: previously stored keys can no longer be decrypted. Changing the JWT signing key signs every user out.
+- Never edit the encryption key in `.env` once data exists: previously stored keys can no longer be decrypted. To change it, use the offline rotation command ([Rotating ENCRYPTION_KEY](installation.md#rotating-encryption_key), Console releases after 0.3.0). Changing the JWT signing key signs every user out.
 - When setting secrets through environment variables, remember that other processes run by the same user, shell history and process listings may expose them.
 - Do not paste real keys, passwords or Node API Keys into issues, logs or screenshots. The examples in this repository never contain real credentials.
 

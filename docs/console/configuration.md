@@ -32,7 +32,7 @@ Important:
 
 - **The database name is fixed to `infra_mesh`.** The Console has no setting for it.
 - **`POSTGRES_USER` / `POSTGRES_PASSWORD` only take effect when the `postgres-data` volume is first created.** Changing them later does not change the existing database credentials, and the Console will fail to connect.
-- **Never change `ENCRYPTION_KEY` once set.** Node API Keys encrypted with the previous key can no longer be decrypted.
+- **Never just edit `ENCRYPTION_KEY` once set.** Node API Keys encrypted with the previous key can no longer be decrypted. To change it, run the offline rotation first ([Rotating ENCRYPTION_KEY](installation.md#rotating-encryption_key), Console releases after 0.3.0).
 - Changing `JWT_SECRET_KEY` invalidates every issued token; all users must sign in again.
 - **The bootstrap admin** is created on first start only if no account named `INFRA_ADMIN_USERNAME` exists. Changing `INFRA_ADMIN_PASSWORD` afterwards does not change that account's password.
 
