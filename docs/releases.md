@@ -57,7 +57,104 @@ Releases are published by an automated release process after the image has been 
 The Console image index and each platform image (`linux/amd64`, `linux/arm64`) are signed with Sigstore keyless signing by this repository's release signing workflow. A version tag is added to an image only after all three signatures have been verified, and a release is published only for such a promoted image.
 
 - Use the digest from the release notes to pull exactly the published image: `docker pull ghcr.io/inframeshlabs/infra-console@sha256:<digest>`.
-- A step-by-step guide for verifying the signatures yourself is being prepared and will be added to this page.
+
+### Verifying Image Signatures
+
+You can verify a signed release yourself. No GitHub account, registry login or access to any InfraMesh repository is needed - the image, the signatures and the Sigstore transparency log are public.
+
+> **Status:** no Docker release has been signed by the release signing workflow yet, and the public signature repository below does not exist yet. The steps below match the signing policy, but they have not yet been run anonymously against a published release. Images up to and including **0.3.0** are not signed (see [Images Without Signatures](#images-without-signatures)).
+
+#### 1. Prepare
+
+- [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3. The release signing workflow uses Cosign v3.1.6; other versions have not been tested.
+- Docker with the `buildx` plugin (included in Docker Desktop and current Docker Engine packages), to list the platform images.
+- The image digest from the release notes. A Docker release lists it in its **Docker Image** section:
+
+  ```text
+  ghcr.io/inframeshlabs/infra-console:<version>
+  ghcr.io/inframeshlabs/infra-console@sha256:<index-digest>
+  ```
+
+Signatures are not stored next to the image. They are kept in a separate public repository, `ghcr.io/inframeshlabs/infra-console-signatures`, so Cosign must be told where to look:
+
+```bash
+export COSIGN_REPOSITORY=ghcr.io/inframeshlabs/infra-console-signatures
+IMAGE=ghcr.io/inframeshlabs/infra-console
+INDEX_DIGEST=sha256:<index-digest>   # from the release notes
+```
+
+Every signature must come from exactly this signer. Use the exact values below - do not use `--certificate-identity-regexp` or any prefix match, which would also accept signatures from other workflows or branches:
+
+| Certificate field | Value |
+| --- | --- |
+| Identity | `https://github.com/InfraMeshLabs/infra-deploy/.github/workflows/release-sign.yml@refs/heads/main` |
+| OIDC issuer | `https://token.actions.githubusercontent.com` |
+| Workflow repository | `InfraMeshLabs/infra-deploy` |
+| Workflow ref | `refs/heads/main` |
+| Workflow trigger | `workflow_dispatch` |
+
+#### 2. Verify the image index
+
+The image index is what the version tag points to. Verify it by digest, never by tag - a tag is a movable name, a digest identifies exact content:
+
+```bash
+cosign verify \
+  --certificate-identity "https://github.com/InfraMeshLabs/infra-deploy/.github/workflows/release-sign.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-github-workflow-repository "InfraMeshLabs/infra-deploy" \
+  --certificate-github-workflow-ref "refs/heads/main" \
+  --certificate-github-workflow-trigger "workflow_dispatch" \
+  "$IMAGE@$INDEX_DIGEST"
+```
+
+The command must exit with status 0 and report that the signature was verified against the transparency log and the certificate identity. Any other result means the image is not verified.
+
+#### 3. Verify the platform images
+
+The index signature covers the index document - the list of platform images and their digests. Docker pulls the platform image for your machine (`linux/amd64` or `linux/arm64`), and each platform image carries its own signature. Verify both, or at least the one you run.
+
+List the platform image digests of the verified index:
+
+```bash
+docker buildx imagetools inspect "$IMAGE@$INDEX_DIGEST"
+```
+
+The `Manifests` section lists one entry per platform (`linux/amd64` and `linux/arm64`) with its `Name: ...@sha256:<platform-digest>`. Verify each platform digest with the same signer values:
+
+```bash
+PLATFORM_DIGEST=sha256:<platform-digest>   # repeat for linux/amd64 and linux/arm64
+cosign verify \
+  --certificate-identity "https://github.com/InfraMeshLabs/infra-deploy/.github/workflows/release-sign.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-github-workflow-repository "InfraMeshLabs/infra-deploy" \
+  --certificate-github-workflow-ref "refs/heads/main" \
+  --certificate-github-workflow-trigger "workflow_dispatch" \
+  "$IMAGE@$PLATFORM_DIGEST"
+```
+
+#### 4. Pull by digest
+
+1. Check that `INDEX_DIGEST` is exactly the digest in the release notes, and that the tag still points to it:
+
+   ```bash
+   docker buildx imagetools inspect "$IMAGE:<version>"
+   ```
+
+   The `Digest:` line must equal `INDEX_DIGEST`. Published version tags are never moved, so a different digest means something is wrong.
+
+2. Pull the verified digest, not the tag:
+
+   ```bash
+   docker pull "$IMAGE@$INDEX_DIGEST"
+   ```
+
+   `docker pull $IMAGE:<version>` resolves the tag at the moment of the pull. `docker pull $IMAGE@$INDEX_DIGEST` always fetches the exact content you verified. To use the verified image with Docker Compose, set the image reference in `console/docker-compose.yml` to `ghcr.io/inframeshlabs/infra-console@sha256:<index-digest>`.
+
+If any step fails - a signature cannot be verified, the signer values differ, the tag points to another digest, or the digest differs from the release notes - do not use the image.
+
+### Images Without Signatures
+
+Images up to and including **0.3.0** (`0.3.0`, `0.2.4`, `0.2.3`, `0.2.2` and `latest`, which points to 0.3.0) were published before image signing was introduced. They have no signatures, the steps above do not apply to them, and they will not be signed afterwards. Only the release that introduces image signing and later releases can be verified this way.
 
 ## Release Notes
 
