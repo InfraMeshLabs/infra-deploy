@@ -28,6 +28,7 @@ services:
       SPRING_DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       # Upper bound (seconds) for waiting on a response over an open DB connection. 0 = no limit. Restart to apply.
       SPRING_DB_SOCKET_TIMEOUT: ${SPRING_DB_SOCKET_TIMEOUT:-300}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:-10}
       # Global Session Affinity. The Console only connects to Redis when this is true - enable it together with the affinity profile.
       INFRAMESH_SESSION_AFFINITY_ENABLED: ${INFRAMESH_SESSION_AFFINITY_ENABLED:-false}
       INFRAMESH_SESSION_AFFINITY_TTL: ${INFRAMESH_SESSION_AFFINITY_TTL:-30m}
@@ -52,6 +53,7 @@ services:
       NODE_OUTBOUND_STREAM_IDLE_TIMEOUT: ${NODE_OUTBOUND_STREAM_IDLE_TIMEOUT:-60s}
       NODE_OUTBOUND_MAX_TEXT_MESSAGE_SIZE: ${NODE_OUTBOUND_MAX_TEXT_MESSAGE_SIZE:-16MB}
       NODE_DIRECT_MAX_RESPONSE_SIZE: ${NODE_DIRECT_MAX_RESPONSE_SIZE:-16MB}
+      NODE_DIRECT_STREAM_IDLE_TIMEOUT: ${NODE_DIRECT_STREAM_IDLE_TIMEOUT:-${NODE_OUTBOUND_STREAM_IDLE_TIMEOUT:-60s}}
       NODE_REGISTRATION_TOKEN_TTL: ${NODE_REGISTRATION_TOKEN_TTL:-10m}
       # Where Worker in-flight capacity is kept (independent of Session Affinity). MEMORY: Console memory / REDIS: shared in Redis (needs the redis profile).
       WORKER_CAPACITY_MODE: ${WORKER_CAPACITY_MODE:-MEMORY}
