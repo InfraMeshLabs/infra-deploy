@@ -178,6 +178,8 @@ InfraMesh Console :8080
 
 See [Security](docs/console/security.md) and [HTTPS and Reverse Proxy](docs/console/installation.md#https-and-reverse-proxy).
 
+To report a vulnerability in the Console or in this repository, see [SECURITY.md](SECURITY.md). Do not open public issues with vulnerability details.
+
 ## Documentation
 
 | Document | Covers |
