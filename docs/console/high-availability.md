@@ -97,7 +97,7 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 | ACTIVE unreachable on the network | about 25 s (PostgreSQL TCP keepalive 10 / 5 / 3) | then about 1 s | | |
 | ACTIVE process frozen (`docker pause`, `SIGSTOP`) | **not by itself** - its kernel keeps the connection alive; only when the process is ended | then about 0.5–0.8 s | | about 40 s after that (SDK `response-timeout` 30 s) |
 
-- **In-flight requests.** On a graceful stop the old ACTIVE finishes requests it already accepted (an in-flight 6-second request completed with 200 and ran once). On a crash or network loss those requests fail; **they are not retried** by HAProxy or the Console. Clients retry if the operation is safe to repeat. Requests an OUTBOUND Node was processing are cancelled when its connection moves.
+- **In-flight requests.** On a graceful stop the old ACTIVE finishes requests it already accepted for DIRECT Nodes (an in-flight 6-second request completed with 200 and ran once). It closes its OUTBOUND connections first, so a request still waiting for an OUTBOUND Node fails with `502` (`WORKER_CONNECTION_FAILED`); the Node reconnects to the new ACTIVE. On a crash or network loss those requests fail; **they are not retried** by HAProxy or the Console. Clients retry if the operation is safe to repeat. Requests an OUTBOUND Node was processing are cancelled when its connection moves.
 - **No failback.** When the old Console comes back it stays STANDBY until the current ACTIVE goes away.
 - **Short overlap.** If the lock session is terminated from outside while the old ACTIVE is still running, both may report ready for up to about 1.5 s until the old ACTIVE notices and fences itself. `balance first` keeps traffic on one Console in that window.
 
@@ -186,7 +186,7 @@ With these, a master that has had no replica for more than about 10 s refuses wr
 
 | Situation | Action |
 | --- | --- |
-| Planned switchover (maintenance of the ACTIVE's host) | `docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a` (graceful, finishes in-flight requests). Start it again later; it rejoins as STANDBY. |
+| Planned switchover (maintenance of the ACTIVE's host) | `docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a` (graceful, finishes in-flight DIRECT requests; requests waiting for an OUTBOUND Node fail). Start it again later; it rejoins as STANDBY. |
 | A Console reports readiness 503, liveness 200 | Normal for the STANDBY. Check that exactly one Console answers 200. |
 | Neither Console answers readiness 200 | Check PostgreSQL reachability and the Console logs (`HA`, `advisory lock`). |
 | A Console keeps exiting and restarting | It is losing its lock connection: check the network and PostgreSQL between that Console and the database. |
