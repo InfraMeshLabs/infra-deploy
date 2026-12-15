@@ -64,6 +64,10 @@ Important:
 | `WORKER_CAPACITY_INFLIGHT_TTL` | `5m` | Worker In-Flight reservation lease |
 | `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` | `300s` | How long a non-streaming request to an OUTBOUND Worker keeps its capacity slot after the client side has ended (timeout, interruption or lost connection) while the Console waits for the Worker to report that it finished. If the Worker does not report within this time, the slot is released with a warning; the Worker may still be running. Must be greater than zero. |
 | `INFERENCE_MAX_REQUEST_BODY_SIZE` | `10MB` | Maximum request body size of the inference APIs (invoke / stream / simple chat / OpenAI-compatible); larger requests get 413. `MB` is binary (10MB = 10 MiB); a plain number is bytes. Other APIs are not subject to this specific inference request body size limit. |
+| `INFERENCE_DEADLINE` | `300s` | Whole-request time budget for an inference request (routing, Router and Worker calls together), `1s` to `1h`; a request past it ends with `504 INFERENCE_DEADLINE_EXCEEDED`. Console 0.4.0+ (earlier images ignore it). |
+| `INFERENCE_INVOKE_MAX_CONCURRENCY` | `64` | Native invokes the Console runs at the same time; there is no queue, so requests beyond it get `503 CONSOLE_INFERENCE_BUSY` at once. |
+| `SIGNUP_ENABLED` | `true` | Self sign-up on the login page. `false` = only an administrator creates accounts. Console 0.4.0+ (earlier images ignore it). |
+| `INFRAMESH_UPDATE_CHECK_ENABLED` | `false` | Opt-in check for new Console releases - the Console's only outbound call (`api.github.com`, no account or usage data; GitHub sees the IP). Console 0.4.0+ (earlier images ignore it). |
 | `AUDIT_RETENTION_ENABLED` | `true` | Deletes Audit Logs older than the retention period every day at 03:00 in the Console JVM's default timezone. The Compose configuration does not set a timezone explicitly. |
 | `AUDIT_RETENTION_DAYS` | `180` | Audit Log retention period (days, 1 or more) |
 | `AUDIT_RETENTION_BATCH_SIZE` | `1000` | Maximum Audit Log rows deleted per transaction. A run repeats batches until no expired rows remain (up to 1,000 batches); anything left is deleted at the next run. |

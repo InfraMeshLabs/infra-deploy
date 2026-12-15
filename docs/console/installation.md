@@ -191,9 +191,18 @@ In the browser, tabs of the same Console coordinate sign-in, refresh and sign-ou
 
 ### One host name per independent Console
 
-Browser cookies are scoped to the host name, **not the port**. Two independent Consoles (each with its own database and `JWT_SECRET_KEY`) on the same host name with different ports - for example `localhost:8080` and `localhost:8081`, or a test Console next to a production one - share one `refresh_token` cookie (same name, same path `/api/auth`). Signing in to one replaces the other's cookie; when the other Console's access token expires, its refresh is refused (`401`) and the user is sent back to the sign-in page. This was reproduced locally with two Consoles on `localhost`; it is not specific to any frontend build.
+Browser cookies are scoped to the host name, **not the port**. Two independent Consoles (each with its own database and `JWT_SECRET_KEY`) on the same host name with different ports - for example `localhost:8080` and `localhost:8081`, or a test Console next to a production one - share one `refresh_token` cookie (same name, same path `/api/auth`). Signing in to one replaces the other's cookie; the other Console's next refresh is refused (`401`) and the user is sent back to the sign-in page. Up to Console 0.3.0 that happened when its access token expired. From Console 0.4.0 the access token is kept in memory only, so every page reload refreshes - the other Console asks to sign in again on its next reload, not only after the token expires (the sign-in page then says the session has ended). This was reproduced locally with two Consoles on `localhost`; it is not specific to any frontend build.
 
 Give each independent Console its own host name (for example `console.example.com` and `console-test.example.com`, or `console-a.localhost` / `console-b.localhost` locally). This is about separate Consoles only: the Consoles of one Active-Passive deployment are reached through one address and are covered in [High Availability](high-availability.md). The cookie name, path and attributes are not configurable and are not changed for this.
+
+| Setup | Cookie conflict |
+|---|---|
+| Independent Consoles, same host name, different ports | Yes - avoid |
+| Independent Consoles, different host names (or sub-domains of separate hosts) | No |
+| Independent Consoles behind one reverse proxy under one host name but different paths | Yes - the cookie path is always `/api/auth`, so give each Console its own host name instead |
+| HTTPS (`Secure` cookie) | Does not help - `Secure` restricts the scheme, not the port or Console |
+| The two Consoles of one Active-Passive deployment (one address, shared database and `JWT_SECRET_KEY`) | No conflict by design - but sharing a host name and a database is not what makes them one deployment; follow [High Availability](high-availability.md) (same secrets and image, HAProxy, Redis) |
+
 
 For the Active-Passive stack (`docker-compose.ha.yml`) see [High Availability](high-availability.md): there HAProxy is the trusted proxy and TLS is terminated in front of it or in it.
 
