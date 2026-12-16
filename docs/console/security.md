@@ -210,7 +210,7 @@ If a credential is exposed:
 
 - **Member API Key:** revoke it (the key owner or a team administrator can) and create a new one. A revoked key cannot be restored.
 - **Node API Key:** regenerate it on the node's detail panel (**Regenerate**), then update the key configured on the node. The previous key stops working immediately.
-- **OUTBOUND node credential:** there is no rotation for a registered node's credential. Delete the node and register it again with a new registration command.
+- **OUTBOUND node credential:** issue a new credential for the node in Console (**Manage credentials** on the node - the previous credentials keep working until revoked), configure it on the node and restart the node, then revoke the exposed credential. Revoking disconnects a node that is connected with it.
 - **User password:** have an administrator reset the password; this also revokes the account's refresh tokens and forces a new sign-in. Changing your own password does not sign out existing sessions. In both cases, access tokens already issued remain valid until they expire.
 - **Activity review:** administrators can review the **Audit Logs** page for unexpected activity, such as key creation, revocation or rotation.
 - **JWT signing key:** replace it and restart the Console. Every issued token becomes invalid and every user has to sign in again.

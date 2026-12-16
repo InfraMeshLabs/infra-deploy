@@ -254,7 +254,7 @@ Configure the launcher with environment variables:
 | `SERVER_PORT` | `8080` | Console HTTP port |
 | `INFRAMESH_OPEN_BROWSER` | `true` | Set to `false` to not open the browser automatically. Only `true` or `false` are accepted. |
 | `SPRING_PROFILES_ACTIVE` | `prod` | Spring profile. Leave it at the default. |
-| `SERVER_ADDRESS` | `127.0.0.1` | Network address to listen on. See [Standalone Network Access](standalone-network.md) and [Security](security.md#standalone) before changing it. |
+| `SERVER_ADDRESS` | `127.0.0.1` | Network address to listen on. See [Standalone Network Access](standalone-network.md) and [Security](security.md#standalone-v030-suspended) before changing it. |
 
 macOS:
 
