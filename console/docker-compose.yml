@@ -71,7 +71,7 @@ services:
       INFERENCE_DEADLINE: ${INFERENCE_DEADLINE:-300s}
       # Native invokes the Console runs at once; beyond it requests get 503 CONSOLE_INFERENCE_BUSY at once (no queue).
       INFERENCE_INVOKE_MAX_CONCURRENCY: ${INFERENCE_INVOKE_MAX_CONCURRENCY:-64}
-      # Self sign-up on the login page. false = only an administrator creates accounts. Console 0.4.0+.
+      # Self sign-up on the login page. false = nobody can create new accounts (no administrator account creation); existing accounts still sign in. Console 0.4.0+.
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       # Opt-in check for new Console releases (the Console's only outbound call, to api.github.com). Console 0.4.0+.
       INFRAMESH_UPDATE_CHECK_ENABLED: ${INFRAMESH_UPDATE_CHECK_ENABLED:-false}
