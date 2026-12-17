@@ -57,6 +57,7 @@ services:
       NODE_OUTBOUND_STREAM_BUFFER_MAX_ELEMENTS: ${NODE_OUTBOUND_STREAM_BUFFER_MAX_ELEMENTS:-256}
       NODE_OUTBOUND_STREAM_BUFFER_MAX_SIZE: ${NODE_OUTBOUND_STREAM_BUFFER_MAX_SIZE:-32MB}
       NODE_OUTBOUND_STREAM_BUFFER_TOTAL_MAX_SIZE: ${NODE_OUTBOUND_STREAM_BUFFER_TOTAL_MAX_SIZE:-128MB}
+      NODE_OUTBOUND_STREAM_BUFFER_TEAM_SHARE: ${NODE_OUTBOUND_STREAM_BUFFER_TEAM_SHARE:-1.0}
       NODE_OUTBOUND_HEALTH_THREADS: ${NODE_OUTBOUND_HEALTH_THREADS:-2}
       NODE_OUTBOUND_HEALTH_QUEUE_CAPACITY: ${NODE_OUTBOUND_HEALTH_QUEUE_CAPACITY:-1024}
       NODE_DIRECT_MAX_RESPONSE_SIZE: ${NODE_DIRECT_MAX_RESPONSE_SIZE:-16MB}
@@ -72,6 +73,7 @@ services:
       INFERENCE_DEADLINE: ${INFERENCE_DEADLINE:-300s}
       # Native invokes the Console runs at once; beyond it requests get 503 CONSOLE_INFERENCE_BUSY at once (no queue).
       INFERENCE_INVOKE_MAX_CONCURRENCY: ${INFERENCE_INVOKE_MAX_CONCURRENCY:-64}
+      INFERENCE_INVOKE_TEAM_SHARE: ${INFERENCE_INVOKE_TEAM_SHARE:-1.0}
       # Self sign-up on the login page. false = nobody can create new accounts (no administrator account creation); existing accounts still sign in. Console 0.4.0+.
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       # Opt-in check for new Console releases (the Console's only outbound call, to api.github.com). Console 0.4.0+.
@@ -126,7 +128,8 @@ services:
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
     # Redis only holds Session Affinity state and, with WORKER_CAPACITY_MODE=REDIS, Worker in-flight reservations.
     # Both are TTL-based and rebuilt on the next request, so nothing is written to disk (no volume).
-    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly no $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    # noeviction (the Redis default, made explicit): when memory is full writes fail instead of evicting capacity leases or rate limit state - a support condition (docs/console/security.md).
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly no --maxmemory-policy noeviction $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
