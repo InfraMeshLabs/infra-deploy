@@ -53,6 +53,7 @@ Important:
 | `ALLOWED_ORIGIN_PATTERNS` | `http://localhost:<INFRA_CONSOLE_PORT>` | Only needed when a frontend on a different origin calls the API. Comma-separated list of origins or origin patterns. `localhost` and `127.0.0.1` are different origins; list each one you need. |
 | `JWT_EXPIRATION` | `3600000` | Access token lifetime (ms) |
 | `JWT_REFRESH_TOKEN_EXPRATION` | `1209600000` | Refresh token lifetime (ms). The spelling matches the Console setting. |
+| `JWT_REFRESH_TOKEN_ABSOLUTE_EXPIRATION` | `2592000000` | Absolute session lifetime from sign-in (ms, 30 days). Refreshing does not extend it; after it the user signs in again. Must be greater than zero. |
 | `NODE_OUTBOUND_REQUEST_TIMEOUT` | `60s` | How long to wait for an OUTBOUND Worker response |
 | `NODE_OUTBOUND_HEARTBEAT_TIMEOUT` | `30s` | OUTBOUND Node heartbeat timeout |
 | `NODE_OUTBOUND_HEALTH_TIMEOUT` | `90s` | A connected OUTBOUND Node is marked offline when no HEALTH arrives for this long. The connection stays |
