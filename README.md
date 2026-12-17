@@ -79,7 +79,7 @@ cp .env.example .env
 | `POSTGRES_PASSWORD` | Database password of your choice |
 | `JWT_SECRET_KEY` | `openssl rand -base64 48` |
 | `ENCRYPTION_KEY` | `openssl rand -base64 32` — must be exactly 32 bytes; **never change it afterwards** |
-| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account |
+| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account. Used only when the account is created: at least 8 characters with 3 of upper case, lower case, digits and symbols, or the Console does not start (an existing account is not checked) |
 
 Everything else has a default. `docker compose up` refuses to start while a required value is empty. Each variable in `.env.example` is marked `[Required]`, `[Default]` or `[Optional]`.
 

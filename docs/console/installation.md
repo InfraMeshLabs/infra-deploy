@@ -38,7 +38,7 @@ Set the required values in `.env`:
 | `POSTGRES_PASSWORD` | Any strong password |
 | `JWT_SECRET_KEY` | `openssl rand -base64 48` |
 | `ENCRYPTION_KEY` | `openssl rand -base64 32` (Base64 of exactly 32 bytes) |
-| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account |
+| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account. Used only when the account is created: at least 8 characters with 3 of upper case, lower case, digits and symbols, or the Console does not start (an existing account is not checked) |
 
 Then start the stack:
 

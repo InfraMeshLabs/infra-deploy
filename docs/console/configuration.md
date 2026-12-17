@@ -26,7 +26,7 @@ Do not wrap values in quotes. `.env` is ignored by Git; never commit or share it
 | `POSTGRES_PASSWORD` | PostgreSQL password. Passed to the Console as `SPRING_DB_PASSWORD`. |
 | `JWT_SECRET_KEY` | JWT signing key, a Base64 string — `openssl rand -base64 48` |
 | `ENCRYPTION_KEY` | Encryption key for stored Node API Keys, Base64 of exactly 32 bytes — `openssl rand -base64 32`. Member API Keys are stored as hashes and do not use it. |
-| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account |
+| `INFRA_ADMIN_PASSWORD` | Password of the bootstrap admin account. Used only when the account is created: at least 8 characters with 3 of upper case, lower case, digits and symbols, or the Console does not start (an existing account is not checked) |
 
 Important:
 
