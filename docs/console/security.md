@@ -144,6 +144,8 @@ The command syntax may differ between Tailscale versions. Check `tailscale serve
 
 The Compose stack publishes only the Console port (`INFRA_CONSOLE_PORT`, default `8080`) on all host interfaces. PostgreSQL and Redis are not published. Restrict access to the Console port with your firewall or security groups, and put a reverse proxy in front for HTTPS.
 
+If you use Redis (Session Affinity, `WORKER_CAPACITY_MODE=REDIS` or Redis rate limiting), set `REDIS_PASSWORD` and use `maxmemory-policy noeviction`. An evicting policy (`allkeys-lru`, `volatile-*`) can drop rate limit counters and capacity reservations under memory pressure, which reopens those limits. The Console logs one warning at startup in either case; it does not refuse to start, and a managed Redis that blocks `CONFIG` only gets an informational message.
+
 The Console uses `X-Forwarded-*` headers to determine the original request scheme (which decides whether refresh token cookies get the `Secure` attribute) and the client IP (used by rate limiting), but only on connections that come directly from an address in `INFRAMESH_TRUSTED_PROXIES` (default: none). These headers from any other connection, and `Forwarded`, are ignored. When deploying the Console behind a reverse proxy:
 
 - List only the proxy's own address in `INFRAMESH_TRUSTED_PROXIES` (`/32`), never a network range.
