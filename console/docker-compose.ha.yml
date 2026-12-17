@@ -50,6 +50,7 @@ x-console: &console
     WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD: ${WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD:-300s}
     JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
     JWT_REFRESH_TOKEN_EXPRATION: ${JWT_REFRESH_TOKEN_EXPRATION:-1209600000}
+    JWT_REFRESH_TOKEN_ABSOLUTE_EXPIRATION: ${JWT_REFRESH_TOKEN_ABSOLUTE_EXPIRATION:-2592000000}
     NODE_OUTBOUND_REQUEST_TIMEOUT: ${NODE_OUTBOUND_REQUEST_TIMEOUT:-60s}
     NODE_OUTBOUND_HEARTBEAT_TIMEOUT: ${NODE_OUTBOUND_HEARTBEAT_TIMEOUT:-30s}
     NODE_OUTBOUND_HEALTH_TIMEOUT: ${NODE_OUTBOUND_HEALTH_TIMEOUT:-90s}
@@ -104,6 +105,10 @@ services:
     ports:
       # Frontend, REST API, inference (incl. SSE) and the OUTBOUND Node WebSocket - point browsers, clients and Nodes here.
       - "${INFRA_CONSOLE_PORT:-8080}:8080"
+    environment:
+      # Leave both unset when clients connect to this HAProxy directly over HTTP (the default). See haproxy/haproxy.cfg.
+      HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
+      HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
     volumes:
       - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     networks:
