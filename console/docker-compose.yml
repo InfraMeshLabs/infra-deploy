@@ -71,6 +71,8 @@ services:
       INFERENCE_MAX_REQUEST_BODY_SIZE: ${INFERENCE_MAX_REQUEST_BODY_SIZE:-10MB}
       # Whole-request time budget for inference (routing + Router + Worker), 1s..1h. Console 0.4.0+ (earlier images ignore it).
       INFERENCE_DEADLINE: ${INFERENCE_DEADLINE:-300s}
+      # Optional cap on a whole stream from when the Console accepts it, 0s = off. Console 0.4.0+ (earlier images ignore it).
+      INFERENCE_STREAM_MAX_DURATION: ${INFERENCE_STREAM_MAX_DURATION:-0s}
       # Native invokes the Console runs at once; beyond it requests get 503 CONSOLE_INFERENCE_BUSY at once (no queue).
       INFERENCE_INVOKE_MAX_CONCURRENCY: ${INFERENCE_INVOKE_MAX_CONCURRENCY:-64}
       INFERENCE_INVOKE_TEAM_SHARE: ${INFERENCE_INVOKE_TEAM_SHARE:-1.0}
