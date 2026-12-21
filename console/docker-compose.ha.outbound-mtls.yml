@@ -6,6 +6,13 @@
 # the OUTBOUND WebSocket there. OUTBOUND Nodes connect to OUTBOUND_MTLS_PORT (default 8443) with a client certificate issued by your CA,
 # then authenticate with the usual Node ID + Credential. The Consoles publish no port. See docs/console/outbound-mtls.md.
 services:
+  # The Consoles accept OUTBOUND connections only from HAProxy (the actual TCP peer, INFRAMESH_TRUSTED_PROXIES - not a header).
+  console-a:
+    environment:
+      NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY: ${NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY:-true}
+  console-b:
+    environment:
+      NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY: ${NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY:-true}
   haproxy:
     command: ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg", "-f", "/usr/local/etc/haproxy/outbound-mtls.cfg"]
     ports:

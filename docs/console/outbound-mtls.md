@@ -25,6 +25,7 @@ Browser / API / inference ──────────▶ HAProxy :8080 ──
 | `OUTBOUND_MTLS_PORT` | `8443` | Published port of the mTLS entry point |
 | `OUTBOUND_MTLS_CERT_DIR` | `./outbound-mtls` | Host directory with `server.pem` and `client-ca.pem` (read-only mount). Keep it outside this repository. |
 | `HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT` | the port HAProxy accepted on | Public port when a load balancer in front changes it (digits only) |
+| `NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY` | `true` with these overrides | The Console accepts OUTBOUND connections only from HAProxy (actual TCP peer = `INFRAMESH_TRUSTED_PROXIES`). Set `false` only to go back to network isolation alone. |
 | `INFRAMESH_SUBNET` / `HAPROXY_IP` | `172.30.251.0/24` / `172.30.251.10` | Single stack only: Docker network and HAProxy's fixed address. Keep `INFRAMESH_TRUSTED_PROXIES` equal to `HAPROXY_IP/32`. HA uses `INFRAMESH_HA_SUBNET` as before. |
 
 ## Certificates
@@ -79,5 +80,5 @@ The SDK refuses to start when `ssl-bundle` is set but `console-url` is not `http
 
 - It does not replace Node Credentials, and the Console does not read the client certificate.
 - It does not encrypt the HAProxy → Console hop. That hop stays inside the Docker network, as with the normal entry point.
-- The Console does not require OUTBOUND connections to come through this entry point. Exposure is limited by the deployment: no published Console port, and the WebSocket refused on the normal entry point.
+- The Console checks that OUTBOUND connections come from HAProxy, not that they came through the mTLS entry point. With the overrides, `NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY=true` makes the Console refuse (`403`, before the credential is checked) any OUTBOUND connection whose actual TCP peer is not in `INFRAMESH_TRUSTED_PROXIES`. This holds even if a container on the Docker network connects to the Console directly, and forwarded headers cannot get around it. HAProxy serves both entry points from the same address, so the proxy check cannot tell them apart. It is the normal entry point refusing the WebSocket (above) that keeps Nodes on the mTLS entry point. Together the two are the boundary: the proxy check stops anything that bypasses HAProxy, and the HAProxy rules keep Nodes on the entry point that requires a client certificate.
 - TLS for browsers and the API is not added here; terminate it in front of `INFRA_CONSOLE_PORT` as before ([TLS](security.md#tls)).

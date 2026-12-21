@@ -13,6 +13,8 @@ services:
     environment:
       # X-Forwarded-* is honoured only from HAProxy (fixed address below).
       INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-172.30.251.10/32}
+      # The Console accepts OUTBOUND connections only from HAProxy (the actual TCP peer, not a header) - a second guard besides the unpublished port.
+      NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY: ${NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY:-true}
 
   haproxy:
     image: haproxy:${HAPROXY_VERSION:-3.2-alpine}
