@@ -68,6 +68,7 @@ Important:
 | `NODE_OUTBOUND_HEALTH_QUEUE_CAPACITY` | `1024` | HEALTH reports waiting to be applied. Only the latest report of each Node waits (an older one is replaced), so this fills only when more Nodes than this wait at once; a report that does not fit is dropped (the Node sends the next one on its interval, counted as `inframesh.outbound.health.dropped{reason=rejected}` with a WARN). At least 1. |
 | `NODE_DIRECT_MAX_RESPONSE_SIZE` | `16MB` (16 MiB) | Largest reply the Console accepts from a DIRECT Worker (CUSTOM, Ollama, vLLM): the whole body of a non-streaming reply, or one element of a streamed reply (one SSE event, NDJSON line or JSON array element) - the total length of a stream is not limited. A larger reply fails that request with `WORKER_RESPONSE_ERROR`; the connection and other requests are not affected. Not preallocated; memory grows with the number of large replies received at the same time. No unlimited value (1B to 2 GiB). Unlike `NODE_OUTBOUND_MAX_TEXT_MESSAGE_SIZE`, which limits a whole OUTBOUND WebSocket message. Before 0.4.0 this limit was a fixed 256 KiB. |
 | `NODE_DIRECT_MAX_CONNECTIONS` | empty (shared pool: 500 per Worker address) | Most inference connections the Console opens to one DIRECT Worker address (1-65535). Empty keeps the earlier behaviour: the shared Reactor Netty pool (500 connections, 1,000 waiting, 45s wait; the JVM property `reactor.netty.pool.maxConnections` still applies). When set, DIRECT inference uses its own pool with this many connections, twice as many waiting and a 45s wait. Requests beyond that fail with `502 WORKER_CONNECTION_FAILED` and are not sent to another Worker. Set it above the Worker's `concurrency`. The limit and the queue apply per Worker address, so in total the Console can hold up to addresses x value connections (one file descriptor each, plus socket memory) and twice as many waiting requests; the maximum 65535 is a range limit, not a recommended value. Health checks, DIRECT Routers and OUTBOUND Nodes are not affected. Out of range fails startup. |
+| `NODE_DIRECT_SSL_BUNDLE` | empty (JVM default TLS) | Name of the Spring Boot SSL bundle for `https://` calls to DIRECT Nodes - inference (including the `NODE_DIRECT_MAX_CONNECTIONS` pool), health checks, Router calls, connection tests and Ollama metadata. See [DIRECT Node TLS](#direct-node-tls). |
 | `NODE_REGISTRATION_TOKEN_TTL` | `10m` | Node Registration Token lifetime |
 | `WORKER_CAPACITY_INFLIGHT_TTL` | `5m` | Worker In-Flight reservation lease |
 | `WORKER_CAPACITY_OUTBOUND_TERMINATION_GRACE_PERIOD` | `300s` | How long a non-streaming request to an OUTBOUND Worker keeps its capacity slot after the client side has ended (timeout, interruption or lost connection) while the Console waits for the Worker to report that it finished. If the Worker does not report within this time, the slot is released with a warning; the Worker may still be running. Must be greater than zero. |
@@ -101,3 +102,26 @@ These Console settings are set in `console/docker-compose.yml` to the internal s
 | `SPRING_DB_HOST` / `SPRING_DB_PORT` | `postgres` / `5432` |
 | `REDIS_HOST` / `REDIS_PORT` | `redis` / `6379` (only used when Session Affinity is enabled or `WORKER_CAPACITY_MODE=REDIS`) |
 | `SPRING_PROFILES_ACTIVE` | `prod` (set by the image) |
+
+## DIRECT Node TLS
+
+When a DIRECT Node endpoint is `https://` with a certificate from a private CA, or the Node requires a client certificate (mutual TLS), define a Spring Boot SSL bundle and name it in `NODE_DIRECT_SSL_BUNDLE`. Keep the certificate files outside this repository and mount them, for example in a Compose override:
+
+```yaml
+services:
+  infra-console:
+    environment:
+      NODE_DIRECT_SSL_BUNDLE: direct
+      SPRING_SSL_BUNDLE_PEM_DIRECT_TRUSTSTORE_CERTIFICATE: file:/run/inframesh-tls/node-ca.pem
+      # Only when Nodes require mutual TLS
+      SPRING_SSL_BUNDLE_PEM_DIRECT_KEYSTORE_CERTIFICATE: file:/run/inframesh-tls/console-client.pem
+      SPRING_SSL_BUNDLE_PEM_DIRECT_KEYSTORE_PRIVATE_KEY: file:/run/inframesh-tls/console-client-key.pem
+    volumes:
+      - /etc/inframesh/tls:/run/inframesh-tls:ro
+```
+
+- Certificate and hostname verification stay on; there is no trust-all option. `http://` endpoints stay plain HTTP.
+- A certificate does not identify the Node: the Node API Key is still required.
+- An unknown bundle, a missing file or a wrong password fails startup. An untrusted Node certificate, a hostname mismatch or a rejected client certificate fails the TLS handshake, so the request never reaches the Node (reported like any other connection failure). The Console never retries in plain HTTP.
+- One bundle serves every DIRECT Node (put several CAs in one trust store if needed). Restart the Console after replacing certificates; `reload-on-update` does not apply to these calls.
+- OUTBOUND Nodes are not affected: they connect to the Console and set their own `inframesh.node.outbound.ssl-bundle`.
