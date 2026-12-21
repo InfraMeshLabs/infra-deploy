@@ -1,0 +1,42 @@
+# Optional override: OUTBOUND-only mTLS entry point for the single-Console stack. The default stack (docker-compose.yml alone) is unchanged.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.outbound-mtls.yml up -d
+#
+# With this override the Console port is no longer published. HAProxy publishes two entry points instead:
+#   INFRA_CONSOLE_PORT (default 8080)  browsers, REST API and inference - no client certificate; the OUTBOUND WebSocket is refused here
+#   OUTBOUND_MTLS_PORT (default 8443)  OUTBOUND Nodes only - TLS with a client certificate issued by your CA, then the usual Node ID + Credential
+# Certificates: see docs/console/outbound-mtls.md. Switching an existing stack recreates its network (docker compose down, then up).
+services:
+  console:
+    # Reachable only through HAProxy (no host port) - the mTLS entry point cannot be bypassed via the Console port.
+    ports: !reset []
+    environment:
+      # X-Forwarded-* is honoured only from HAProxy (fixed address below).
+      INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-172.30.251.10/32}
+
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION:-3.2-alpine}
+    restart: unless-stopped
+    command: ["haproxy", "-f", "/usr/local/etc/haproxy/single.cfg", "-f", "/usr/local/etc/haproxy/outbound-mtls.cfg"]
+    ports:
+      - "${INFRA_CONSOLE_PORT:-8080}:8080"
+      - "${OUTBOUND_MTLS_PORT:-8443}:8443"
+    environment:
+      HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
+      HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT: ${HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT:-}
+    volumes:
+      - ./haproxy/single.cfg:/usr/local/etc/haproxy/single.cfg:ro
+      - ./haproxy/outbound-mtls.cfg:/usr/local/etc/haproxy/outbound-mtls.cfg:ro
+      - ${OUTBOUND_MTLS_CERT_DIR:-./outbound-mtls}:/usr/local/etc/haproxy/outbound-mtls:ro
+    depends_on:
+      - console
+    networks:
+      default:
+        ipv4_address: ${HAPROXY_IP:-172.30.251.10}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${INFRAMESH_SUBNET:-172.30.251.0/24}

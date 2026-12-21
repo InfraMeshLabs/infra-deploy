@@ -1,0 +1,18 @@
+# Optional override: OUTBOUND-only mTLS entry point for the Active-Passive HA stack. The HA stack without it is unchanged.
+#
+#   docker compose -f docker-compose.ha.yml -f docker-compose.ha.outbound-mtls.yml --env-file .env.ha up -d
+#
+# HAProxy keeps its normal entry point (INFRA_CONSOLE_PORT) for browsers, REST API and inference - no client certificate - and refuses
+# the OUTBOUND WebSocket there. OUTBOUND Nodes connect to OUTBOUND_MTLS_PORT (default 8443) with a client certificate issued by your CA,
+# then authenticate with the usual Node ID + Credential. The Consoles publish no port. See docs/console/outbound-mtls.md.
+services:
+  haproxy:
+    command: ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg", "-f", "/usr/local/etc/haproxy/outbound-mtls.cfg"]
+    ports:
+      - "${OUTBOUND_MTLS_PORT:-8443}:8443"
+    environment:
+      HAPROXY_OUTBOUND_MTLS_ONLY: "true"
+      HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT: ${HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT:-}
+    volumes:
+      - ./haproxy/outbound-mtls.cfg:/usr/local/etc/haproxy/outbound-mtls.cfg:ro
+      - ${OUTBOUND_MTLS_CERT_DIR:-./outbound-mtls}:/usr/local/etc/haproxy/outbound-mtls:ro
