@@ -189,6 +189,7 @@ To report a vulnerability in the Console or in this repository, see [SECURITY.md
 | [High Availability](docs/console/high-availability.md) | Active-Passive Console pair behind HAProxy, health checks, failover, runbook |
 | [Upgrading](docs/console/upgrade.md) | Upgrading Docker deployments, moving a standalone installation to Docker, moving v0.2.x H2 data to PostgreSQL |
 | [Security](docs/console/security.md) | Network exposure, TLS, secrets |
+| [OUTBOUND mTLS Entry Point](docs/console/outbound-mtls.md) | Optional client-certificate entry point for OUTBOUND Nodes (single and HA) |
 | [Standalone Installation](docs/console/standalone.md) / [Standalone Network Access](docs/console/standalone-network.md) | v0.3.0 standalone packages (suspended) — kept for existing installations and the H2 migration |
 | [Ollama Remote Access](docs/console/ollama-remote-access.md) | Connecting Ollama on another PC, network binding, troubleshooting |
 | [Releases](docs/releases.md) | Release channels, assets, checksums, versioning |

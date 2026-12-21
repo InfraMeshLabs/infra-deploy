@@ -180,6 +180,8 @@ Client ──HTTPS──▶ Reverse Proxy ──HTTP──▶ InfraMesh Console
 Tailnet Client ──HTTPS──▶ Tailscale Serve ──HTTP (Loopback)──▶ InfraMesh Console
 ```
 
+- OUTBOUND Nodes can be required to present a client certificate from your CA through an optional HAProxy entry point; see [OUTBOUND mTLS Entry Point](outbound-mtls.md). DIRECT Node calls over `https://` (including mutual TLS) are configured with `NODE_DIRECT_SSL_BUNDLE`; see [DIRECT Node TLS](configuration.md#direct-node-tls).
+
 ## Secrets and Credentials
 
 Treat the following as secrets:

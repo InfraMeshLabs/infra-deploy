@@ -109,7 +109,7 @@ When a DIRECT Node endpoint is `https://` with a certificate from a private CA, 
 
 ```yaml
 services:
-  infra-console:
+  console:            # HA stack: repeat the block for console-a and console-b
     environment:
       NODE_DIRECT_SSL_BUNDLE: direct
       SPRING_SSL_BUNDLE_PEM_DIRECT_TRUSTSTORE_CERTIFICATE: file:/run/inframesh-tls/node-ca.pem
@@ -124,4 +124,5 @@ services:
 - A certificate does not identify the Node: the Node API Key is still required.
 - An unknown bundle, a missing file or a wrong password fails startup. An untrusted Node certificate, a hostname mismatch or a rejected client certificate fails the TLS handshake, so the request never reaches the Node (reported like any other connection failure). The Console never retries in plain HTTP.
 - One bundle serves every DIRECT Node (put several CAs in one trust store if needed). Restart the Console after replacing certificates; `reload-on-update` does not apply to these calls.
-- OUTBOUND Nodes are not affected: they connect to the Console and set their own `inframesh.node.outbound.ssl-bundle`.
+- OUTBOUND Nodes are not affected: they connect to the Console and set their own `inframesh.node.outbound.ssl-bundle` (for a client-certificate entry point in front of the Console, see [OUTBOUND mTLS Entry Point](outbound-mtls.md)).
+- Endpoints are still checked by the Node address policy. On OrbStack `host.docker.internal` resolves to `0.250.250.254`, which the policy refuses; register a Node on the Docker host by an address the policy allows, and put that address in the Node certificate (SAN).
