@@ -1,13 +1,10 @@
-# Optional override: serve the inference API of the Active-Passive HA stack from the Consoles' inference listener. The HA stack without it is unchanged.
+# Kept for existing commands: the HA stack (docker-compose.ha.yml) now serves the inference API from the Consoles' inference listener by
+# default, with the same settings as below. Adding this file changes nothing; it also turns the listener back on if INFERENCE_LISTENER_ENABLED
+# or HAPROXY_INFERENCE_BACKEND are set otherwise in the environment.
 #
 #   docker compose -f docker-compose.ha.yml -f docker-compose.ha.inference-listener.yml --env-file .env.ha up -d
-#   (with OUTBOUND mTLS: -f docker-compose.ha.yml -f docker-compose.ha.outbound-mtls.yml -f docker-compose.ha.inference-listener.yml)
 #
-# Clients keep the same URLs (HAProxy, INFRA_CONSOLE_PORT). HAProxy sends only POST /api/v1/invoke, /api/v1/stream, /api/v1/chat/simple,
-# /api/ai-test/api-keys/{keyId}/{invoke,stream,chat/simple} and /v1/chat/completions to port 8081 of the ACTIVE Console; everything else - the UI,
-# the REST API, GET /v1/models and the OUTBOUND WebSocket (also the mTLS entry point) - stays on port 8080. The listener port is not published.
-# Same authentication, limits, errors and shared admission / capacity as port 8080; it notices a client that closes the connection before the
-# response and cancels the Worker call. See docs/console/configuration.md "Inference listener".
+# See docs/console/configuration.md "Inference listener".
 services:
   console-a:
     environment: &listener

@@ -81,6 +81,13 @@ x-console: &console
     INFERENCE_ADMISSION_INVOKE_MAX_ACTIVE: ${INFERENCE_ADMISSION_INVOKE_MAX_ACTIVE:-128}
     INFERENCE_ADMISSION_STREAM_MAX_ACTIVE: ${INFERENCE_ADMISSION_STREAM_MAX_ACTIVE:-0}
     INFERENCE_ADMISSION_STREAM_TEAM_SHARE: ${INFERENCE_ADMISSION_STREAM_TEAM_SHARE:-1.0}
+    # Inference listener (default in the HA stack): HAProxy sends the inference API to port 8081 of the ACTIVE Console, which notices a client
+    # that closes the connection before the response and cancels the Worker call. Same URLs, authentication, limits and errors as port 8080.
+    # Inside the container network only (not published). To serve inference from port 8080 instead, set INFERENCE_LISTENER_ENABLED=false
+    # together with HAPROXY_INFERENCE_BACKEND=consoles (see docs/console/configuration.md "Inference listener").
+    INFERENCE_LISTENER_ENABLED: ${INFERENCE_LISTENER_ENABLED:-true}
+    INFERENCE_LISTENER_ADDRESS: 0.0.0.0
+    INFERENCE_LISTENER_PORT: 8081
     SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
     INFRAMESH_UPDATE_CHECK_ENABLED: ${INFRAMESH_UPDATE_CHECK_ENABLED:-false}
     AUDIT_RETENTION_ENABLED: ${AUDIT_RETENTION_ENABLED:-true}
@@ -121,6 +128,8 @@ services:
       # Leave both unset when clients connect to this HAProxy directly over HTTP (the default). See haproxy/haproxy.cfg.
       HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
       HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      # consoles_inference (default) = the Consoles' inference listener; consoles = port 8080 (use with INFERENCE_LISTENER_ENABLED=false).
+      HAPROXY_INFERENCE_BACKEND: ${HAPROXY_INFERENCE_BACKEND:-consoles_inference}
     volumes:
       - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     networks:
