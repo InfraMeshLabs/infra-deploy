@@ -1,0 +1,47 @@
+# Optional override: serve the inference API of the single-Console stack from the Console's inference listener, behind HAProxy on the same
+# public port. The default stack (docker-compose.yml alone) is unchanged.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.inference-proxy.yml up -d
+#   (with OUTBOUND mTLS, in either order: -f docker-compose.yml -f docker-compose.outbound-mtls.yml -f docker-compose.inference-proxy.yml)
+#
+# Clients, the UI and Nodes keep the same URL (INFRA_CONSOLE_PORT). HAProxy (one more container) sends only the inference paths to port 8081 of
+# the Console, which notices a client that closes the connection before the answer and cancels the Worker call; everything else - the UI, the
+# REST API, GET /v1/models and the OUTBOUND Node WebSocket - stays on port 8080. The Console publishes no port. With
+# docker-compose.outbound-mtls.yml OUTBOUND Nodes use the mTLS entry point instead, as before. Back to the plain stack: drop this file
+# (docker compose down, then up - the network changes). See docs/console/configuration.md "Inference listener".
+services:
+  console:
+    # Reachable only through HAProxy (no host port).
+    ports: !reset []
+    environment:
+      INFERENCE_LISTENER_ENABLED: "true"
+      INFERENCE_LISTENER_ADDRESS: 0.0.0.0
+      INFERENCE_LISTENER_PORT: 8081
+      # X-Forwarded-* is honoured only from HAProxy (fixed address below).
+      INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-172.30.251.10/32}
+
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION:-3.2-alpine}
+    restart: unless-stopped
+    # No command here: the image starts /usr/local/etc/haproxy/haproxy.cfg = single.cfg below. docker-compose.outbound-mtls.yml sets its own command
+    # (single.cfg + outbound-mtls.cfg), so the two overrides combine in either order.
+    ports:
+      - "${INFRA_CONSOLE_PORT:-8080}:8080"
+    environment:
+      HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
+      HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      HAPROXY_INFERENCE_BACKEND: consoles_inference
+    volumes:
+      - ./haproxy/single.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./haproxy/single.cfg:/usr/local/etc/haproxy/single.cfg:ro
+    depends_on:
+      - console
+    networks:
+      default:
+        ipv4_address: ${HAPROXY_IP:-172.30.251.10}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${INFRAMESH_SUBNET:-172.30.251.0/24}

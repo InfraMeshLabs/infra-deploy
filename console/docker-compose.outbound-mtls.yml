@@ -27,6 +27,8 @@ services:
       HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
       HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
       HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT: ${HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT:-}
+      # The normal entry point (single.cfg) refuses the OUTBOUND WebSocket - Nodes must use the mTLS entry point.
+      HAPROXY_OUTBOUND_MTLS_ONLY: "true"
     volumes:
       - ./haproxy/single.cfg:/usr/local/etc/haproxy/single.cfg:ro
       - ./haproxy/outbound-mtls.cfg:/usr/local/etc/haproxy/outbound-mtls.cfg:ro
