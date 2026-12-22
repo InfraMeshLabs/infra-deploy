@@ -124,6 +124,12 @@ A second port of the same Console that serves only the inference API - `POST /ap
 docker compose -f docker-compose.yml -f docker-compose.inference-listener.yml up -d
 ```
 
+With the OUTBOUND mTLS override, put the listener override last. The mTLS override clears the Console's published ports (HAProxy publishes 8080 and 8443 instead), so if it comes after the listener override it removes the listener's loopback port as well and the listener can only be reached from inside the Compose network. The single-Console HAProxy does not send inference paths to the listener:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.outbound-mtls.yml -f docker-compose.inference-listener.yml up -d
+```
+
 **HA stack** - `console/docker-compose.ha.inference-listener.yml` keeps the public URL: HAProxy sends only the inference paths to port 8081 of the active Console (backend `consoles_inference`, which follows the health of `consoles`) and everything else to port 8080. The listener port is not published. Combine it with the mTLS override as well (the mTLS entry point keeps using port 8080):
 
 ```bash
