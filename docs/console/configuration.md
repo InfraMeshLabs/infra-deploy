@@ -85,6 +85,9 @@ Important:
 | `INFERENCE_ADMISSION_INVOKE_MAX_ACTIVE` | `128` | Most active non-streaming inference requests in this Console process - native invokes, simple chat, AI test and OpenAI-compatible non-streaming requests together. Beyond it: `503 CONSOLE_INFERENCE_BUSY` before routing (metric `inframesh.inference.invoke.rejections{scope=admission}`). OpenAI-compatible non-streaming requests hold a web server thread (200 by default) until the Worker answers; without this limit a burst can take every thread and delay the console UI, sign-in and health checks. Keep it well below the web server thread count if you change that. 128 favours console responsiveness; 160 is an option when short-request throughput matters more (it leaves fewer threads for other requests). Neither is a guarantee for every environment, and no threads are reserved for the console UI. Separate from `INFERENCE_INVOKE_MAX_CONCURRENCY` (native threads); a lower value also caps native invokes. `0` = no limit (previous behaviour). Process-local - each Console counts its own requests. Console 0.4.0+. |
 | `INFERENCE_ADMISSION_STREAM_MAX_ACTIVE` | `0` | Most active inference streams in this Console process (native, simple, AI test, OpenAI-compatible). The default `0` means stream concurrency is not limited (streams are still bounded by Worker capacity, the outbound stream buffers and DIRECT connection limits). Beyond it: `503 CONSOLE_INFERENCE_BUSY` before the stream starts (metric `inframesh.inference.stream.rejections{scope=global|team}`). Process-local. Console 0.4.0+. |
 | `INFERENCE_ADMISSION_STREAM_TEAM_SHARE` | `1.0` | Share of `INFERENCE_ADMISSION_STREAM_MAX_ACTIVE` one team may hold: max(1, floor(limit x share)), 0 < share <= 1. `1.0` = no team limit; no effect while the stream limit is `0`. Separate from `INFERENCE_INVOKE_TEAM_SHARE`. Console 0.4.0+. |
+| `INFERENCE_LISTENER_ENABLED` | `false` | Optional inference listener: a second port in the same Console process that serves only the native stream (`POST /api/v1/stream`), with the same authentication, limits, errors and shared admission / capacity as port 8080. It notices a client that closes the connection before the first response at once and cancels the Worker call (port 8080 notices it only when the first response is written). Off by default: no port is opened. The Compose files do not pass it; see "Inference listener" below. Console 0.4.0+. |
+| `INFERENCE_LISTENER_ADDRESS` | `127.0.0.1` | Bind address of the inference listener. Inside a container use `0.0.0.0` and limit exposure with the published port. Console 0.4.0+. |
+| `INFERENCE_LISTENER_PORT` | `8081` | Port of the inference listener. Must differ from the Console and management ports (startup fails otherwise). Console 0.4.0+. |
 | `SIGNUP_ENABLED` | `true` | Self sign-up on the login page. `false` = nobody can create new accounts (there is no administrator account-creation feature); the initial administrator and existing accounts still sign in. Console 0.4.0+ (earlier images ignore it). |
 | `INFRAMESH_UPDATE_CHECK_ENABLED` | `false` | Opt-in check for new Console releases - the Console's only outbound call (`api.github.com`, no account or usage data; GitHub sees the IP). Console 0.4.0+ (earlier images ignore it). |
 | `AUDIT_RETENTION_ENABLED` | `true` | Deletes Audit Logs older than the retention period every day at 03:00 in the Console JVM's default timezone. The Compose configuration does not set a timezone explicitly. |
@@ -103,11 +106,31 @@ OUTBOUND send limits that apply with the defaults. The image passes no JVM memor
 | 2GiB / 2 | 512MiB | 64MiB | 32MiB |
 | 4GiB or more | 990-1024MiB | 123.7-128MiB | 32MiB |
 
+An explicit `NODE_OUTBOUND_SEND_BUFFER_TOTAL_MAX_SIZE` may be at most `max(32MiB, maximum heap / 8)`. 32MiB is the lowest value that upper limit can take, not a minimum setting (smaller values are accepted), so with a heap under 256MiB a value above an eighth of the heap (up to 32MiB) is accepted. The limit is a logical reservation of the queued messages' UTF-8 size, not an absolute bound on heap use.
+
 Send buffers and stream buffers (`NODE_OUTBOUND_STREAM_BUFFER_TOTAL_MAX_SIZE`, 128MB by default) are separate limits. In a 1GiB container (about 250MiB of heap) lower the stream buffer total as well.
 
 When several Consoles share the database, only one of them runs the retention cleanup at a time.
 
 The Active-Passive HA stack uses its own `console/.env.ha` (template `console/.env.ha.example`) with the same variables plus the HA settings; see [High Availability](high-availability.md).
+
+## Inference listener (optional, Console 0.4.0+)
+
+Not part of the default stack and not published by default. To enable it, add an override next to `docker-compose.yml`:
+
+```yaml
+# docker-compose.inference-listener.yml
+services:
+  console:
+    ports:
+      - "127.0.0.1:8081:8081"   # loopback only
+    environment:
+      INFERENCE_LISTENER_ENABLED: "true"
+      INFERENCE_LISTENER_ADDRESS: 0.0.0.0
+      INFERENCE_LISTENER_PORT: 8081
+```
+
+`docker compose -f docker-compose.yml -f docker-compose.inference-listener.yml up -d`. Only `POST /api/v1/stream` is served there; every other API and the OUTBOUND WebSocket stay on port 8080 (the listener does not bypass the OUTBOUND mutual TLS entry point). It speaks plain HTTP: to accept clients from other machines put a TLS reverse proxy in front, list it in `INFRAMESH_TRUSTED_PROXIES`, turn off response buffering for streams and check that the proxy closes its connection to the Console when the client goes away - otherwise the listener cannot see the close. A standby or fenced HA Console answers `503 CONSOLE_NOT_ACTIVE` on the listener as on port 8080. The Console cancels the Worker call; a runtime that ignores the closed connection keeps generating.
 
 ## Fixed by Compose
 
