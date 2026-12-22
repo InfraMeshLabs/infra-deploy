@@ -130,6 +130,15 @@ With the OUTBOUND mTLS override, put the listener override last. The mTLS overri
 docker compose -f docker-compose.yml -f docker-compose.outbound-mtls.yml -f docker-compose.inference-listener.yml up -d
 ```
 
+**Single Console, same URL (recommended when you want the listener)** - `console/docker-compose.inference-proxy.yml` adds HAProxy (one more container) in front of the Console on the same public port (`INFRA_CONSOLE_PORT`) and sends only the inference paths to the listener, as in the HA stack - clients, the UI and OUTBOUND Nodes keep their URL. The Console publishes no port; `X-Forwarded-*` is trusted only from HAProxy. Same health checks and no fall back to port 8080 as in the HA stack (below). It combines with the OUTBOUND mTLS override in either order (Nodes then use the mTLS entry point, as before):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.inference-proxy.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.outbound-mtls.yml -f docker-compose.inference-proxy.yml up -d
+```
+
+Back to the plain stack: drop the file, then `docker compose down` and `up -d` (the network changes). The plain stack (`docker-compose.yml` alone) and the plain JAR are unchanged and keep the listener off.
+
 **HA stack (default)** - `console/docker-compose.ha.yml` turns the listener on and keeps the public URL: HAProxy sends only the inference paths to port 8081 of the active Console (backend `consoles_inference`) and everything else - the UI, the REST API, `GET /v1/models`, the OUTBOUND WebSocket and the mTLS entry point - to port 8080. The listener port is not published. A server of `consoles_inference` is up only when the Console is ready on port 8080 **and** its listener answers on port 8081; there is no automatic fall back to port 8080 (it would silently lose the close detection), so a listener that is not bound leaves inference at `503` from HAProxy until you fix it or switch explicitly.
 
 To serve inference from port 8080 instead (the behaviour of earlier releases), set both in `.env.ha` and recreate the stack:
@@ -139,7 +148,7 @@ INFERENCE_LISTENER_ENABLED=false
 HAPROXY_INFERENCE_BACKEND=consoles
 ```
 
-Setting only one of the two is a misconfiguration (listener off with the default backend: inference `503`; listener on with `consoles`: the listener is unused). `docker-compose.ha.inference-listener.yml` is kept for existing commands and changes nothing on top of the default. The mTLS override combines as before. The single Console (`docker-compose.yml`) and the plain JAR keep the listener off by default.
+Setting only one of the two is a misconfiguration (listener off with the default backend: inference `503`; listener on with `consoles`: the listener is unused). `docker-compose.ha.inference-listener.yml` is kept for existing commands and changes nothing on top of the default. The mTLS override combines as before. The single Console (`docker-compose.yml` alone) and the plain JAR keep the listener off by default.
 
 The listener speaks plain HTTP. In front of it a proxy must pass a client close on to the Console before the response has started - the shipped HAProxy backend sets `option abortonclose` for this (measured without it: a non-streaming request closed after 2 seconds kept running for about 29 seconds; with it the Worker call was cancelled within tens of milliseconds). With another proxy, do the same, turn off response buffering for streams and list the proxy in `INFRAMESH_TRUSTED_PROXIES`. A standby or fenced HA Console answers `503 CONSOLE_NOT_ACTIVE` on the listener as on port 8080. On a normal shutdown in-flight requests get up to 30 seconds, as on port 8080. When an HA Console is fenced (it lost its lock) it cancels its in-flight DIRECT inference at once, on both ports: non-streaming requests end with `503 CONSOLE_NOT_ACTIVE`, streams with the error event of their API. OUTBOUND requests keep their existing contract (the Console closes the OUTBOUND WebSockets). The Console closes the Worker connection; a runtime that ignores the closed connection keeps generating.
 
