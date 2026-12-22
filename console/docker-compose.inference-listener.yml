@@ -1,0 +1,16 @@
+# Optional override: enable the Console's inference listener in the single-Console stack. The stack without it is unchanged.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.inference-listener.yml up -d
+#
+# The listener is a second port of the same Console that serves only the inference API (POST /api/v1/invoke, /api/v1/stream,
+# /api/v1/chat/simple, /api/ai-test/api-keys/{keyId}/{invoke,stream,chat/simple}, /v1/chat/completions) with the same authentication, limits,
+# errors and shared admission / capacity as port 8080. It notices a client that closes the connection before the response and cancels the
+# Worker call. It is published on the loopback interface only; port 8080 is unchanged. See docs/console/configuration.md "Inference listener".
+services:
+  console:
+    ports:
+      - "127.0.0.1:${INFERENCE_LISTENER_PUBLISH_PORT:-8081}:8081"
+    environment:
+      INFERENCE_LISTENER_ENABLED: "true"
+      INFERENCE_LISTENER_ADDRESS: 0.0.0.0
+      INFERENCE_LISTENER_PORT: 8081

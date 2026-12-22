@@ -116,21 +116,22 @@ The Active-Passive HA stack uses its own `console/.env.ha` (template `console/.e
 
 ## Inference listener (optional, Console 0.4.0+)
 
-Not part of the default stack and not published by default. To enable it, add an override next to `docker-compose.yml`:
+A second port of the same Console that serves only the inference API - `POST /api/v1/invoke`, `/api/v1/stream`, `/api/v1/chat/simple`, `/api/ai-test/api-keys/{keyId}/{invoke,stream,chat/simple}` and `/v1/chat/completions` (streaming and non-streaming) - with the same authentication, limits, errors and shared admission / capacity as port 8080. It notices a client that closes the connection before or during the response at once and cancels the Worker call; port 8080 notices it only when response data is written (a non-streaming request keeps the model generating to the end). The UI, every other API, `GET /v1/models` and the OUTBOUND WebSocket stay on port 8080 (the listener does not bypass the OUTBOUND mutual TLS entry point). Not part of the default stacks and never published by default.
 
-```yaml
-# docker-compose.inference-listener.yml
-services:
-  console:
-    ports:
-      - "127.0.0.1:8081:8081"   # loopback only
-    environment:
-      INFERENCE_LISTENER_ENABLED: "true"
-      INFERENCE_LISTENER_ADDRESS: 0.0.0.0
-      INFERENCE_LISTENER_PORT: 8081
+**Single Console** - `console/docker-compose.inference-listener.yml` publishes it on the loopback interface (`INFERENCE_LISTENER_PUBLISH_PORT`, default `8081`); port 8080 is unchanged:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.inference-listener.yml up -d
 ```
 
-`docker compose -f docker-compose.yml -f docker-compose.inference-listener.yml up -d`. Only `POST /api/v1/stream` is served there; every other API and the OUTBOUND WebSocket stay on port 8080 (the listener does not bypass the OUTBOUND mutual TLS entry point). It speaks plain HTTP: to accept clients from other machines put a TLS reverse proxy in front, list it in `INFRAMESH_TRUSTED_PROXIES`, turn off response buffering for streams and check that the proxy closes its connection to the Console when the client goes away - otherwise the listener cannot see the close. A standby or fenced HA Console answers `503 CONSOLE_NOT_ACTIVE` on the listener as on port 8080. The Console cancels the Worker call; a runtime that ignores the closed connection keeps generating.
+**HA stack** - `console/docker-compose.ha.inference-listener.yml` keeps the public URL: HAProxy sends only the inference paths to port 8081 of the active Console (backend `consoles_inference`, which follows the health of `consoles`) and everything else to port 8080. The listener port is not published. Combine it with the mTLS override as well (the mTLS entry point keeps using port 8080):
+
+```bash
+docker compose -f docker-compose.ha.yml -f docker-compose.ha.inference-listener.yml --env-file .env.ha up -d
+docker compose -f docker-compose.ha.yml -f docker-compose.ha.outbound-mtls.yml -f docker-compose.ha.inference-listener.yml --env-file .env.ha up -d
+```
+
+The listener speaks plain HTTP. In front of it a proxy must pass a client close on to the Console before the response has started - the shipped HAProxy backend sets `option abortonclose` for this (measured without it: a non-streaming request closed after 2 seconds kept running for about 29 seconds; with it the Worker call was cancelled within tens of milliseconds). With another proxy, do the same, turn off response buffering for streams and list the proxy in `INFRAMESH_TRUSTED_PROXIES`. A standby or fenced HA Console answers `503 CONSOLE_NOT_ACTIVE` on the listener as on port 8080; on shutdown or fencing in-flight requests get up to 30 seconds, as on port 8080. The Console cancels the Worker call; a runtime that ignores the closed connection keeps generating.
 
 ## Fixed by Compose
 

@@ -109,6 +109,7 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 - Use **`inframesh-node` 0.1.13 or later**. It sends a WebSocket ping with every heartbeat and reconnects when nothing arrives for `inframesh.node.outbound.response-timeout` (default `30s`). Keep the default; `0` disables it.
 - Older SDKs reconnect only when the TCP connection closes. A frozen or half-dead ACTIVE can leave them connected to it indefinitely, with no traffic.
 - Optional: require a client certificate for OUTBOUND Nodes with `docker-compose.ha.outbound-mtls.yml` ([OUTBOUND mTLS Entry Point](outbound-mtls.md)); the Nodes then point at `OUTBOUND_MTLS_PORT`, and failover works the same way.
+- Optional: serve the inference API from the Consoles' inference listener with `docker-compose.ha.inference-listener.yml` (same public URL; HAProxy sends only the inference paths to the active Console's listener). See [Configuration - Inference listener](configuration.md#inference-listener-optional-console-040).
 - Point `INFRAMESH_CONSOLE_URL` at HAProxy, never at one Console. After a failover the Node reconnects with the same Node ID and credential; no re-registration.
 - A pong only proves the TCP path and the Console process respond, not that this Console is ACTIVE; a STANDBY refuses the handshake and the SDK retries until it reaches the ACTIVE.
 
