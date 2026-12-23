@@ -183,13 +183,15 @@ With these, a master that has had no replica for more than about 10 s refuses wr
 
 - **Worker capacity after failover.** When the previous ACTIVE is stopped normally or fences itself, it cancels its running requests first and frees the slots of those that end (OUTBOUND: confirmed by the Worker within 1 s in total). When it is killed or its host is lost, recovery depends on the Worker. A slot that is not freed earlier stays in Redis until `WORKER_CAPACITY_INFLIGHT_TTL` (5 min) after its last refresh, and a Worker running at its configured concurrency answers `429` until then:
 
-  | What happened (Console 0.4.0) | OUTBOUND Worker on SDK 0.1.15 (not yet released) | OUTBOUND Worker on SDK 0.1.14 or earlier | DIRECT Worker or runtime |
-  | --- | --- | --- | --- |
-  | Graceful stop of the ACTIVE | about 2-6 s (Node reconnect) | same, for requests confirmed within 1 s | running requests finish first |
-  | ACTIVE lost its lock (fencing) | about 2-5 s | same, for requests confirmed within 1 s | about 2 s |
-  | ACTIVE killed, or its host lost and the lock released | about 8-9 s: the Worker reports the ended requests after it reconnects | up to the TTL | up to the TTL |
-  | Worker killed or restarted | up to the TTL, or the 5 min termination grace period if the ACTIVE is still running | same | freed when the Console sees the connection close |
-  | Redis unavailable while slots are being freed | retried every 5 s after a report; otherwise the TTL | up to the TTL | up to the TTL |
+  | What happened (Console 0.4.0) | OUTBOUND Worker on SDK 0.1.15 (not yet released) | OUTBOUND Worker on SDK 0.1.14 or earlier | DIRECT Worker on SDK 0.1.15 that declares `DIRECT_WORKER_CALL_STATUS` | Other DIRECT Workers, Ollama and vLLM connected directly |
+  | --- | --- | --- | --- | --- |
+  | Graceful stop of the ACTIVE | about 2-6 s (Node reconnect) | same, for requests confirmed within 1 s | running requests finish first | running requests finish first |
+  | ACTIVE lost its lock (fencing) | about 2-5 s | same, for requests confirmed within 1 s | about 2 s | about 2 s |
+  | ACTIVE killed, or its host lost and the lock released | about 1-3 s after the failure: the Worker reports the ended requests after it reconnects | up to the TTL | about 1-2 s after the failure: the new ACTIVE asks the Worker about each call | up to the TTL |
+  | Worker killed or restarted | up to the TTL, or the 5 min termination grace period if the ACTIVE is still running | same | freed when the Console sees the connection close; if the ACTIVE is lost too, up to the TTL | same |
+  | Redis unavailable while slots are being freed | retried every 5 s after a report; otherwise the TTL | up to the TTL | asked again every 1-2 s; otherwise the TTL | up to the TTL |
+
+  The times are local measurements of two Consoles on one machine and add to the time the standby needs to take over. A slot is freed only when the Worker says that the request's handler has ended: a handler that ignores its cancel keeps the slot until it really ends, and nothing here proves that an external AI runtime stopped generating. For DIRECT calls the Console stores one random token per running call next to its slot in Redis (same lifetime). It only lets a caller who also has the Node API key ask whether that one call has ended; keep Redis on a private network with a password as before.
 
   Times are local measurements with a Worker at concurrency 1, not guarantees. A request that ignores cancellation keeps its slot until its handler really ends. "Ended" means the Worker's handler returned: an external runtime that ignores the closed connection may still be generating. Do **not** delete Redis keys to speed this up — the reservations may still belong to requests in progress.
 - **Redis is a single point of failure unless you run your own Sentinel** ([Redis Sentinel](#redis-sentinel-your-own)). The bundled Redis has no replica and no persistence: restarting it drops all capacity reservations, so Workers can briefly exceed their concurrency limit.
