@@ -160,7 +160,7 @@ While the ACTIVE Console stays up it counts its own running requests itself. Onl
 
 **Before you turn it on:** a Redis start is not proof that anything was lost. The guard therefore also blocks for 5 minutes after a **new installation**, after an upgrade that restarts Redis and both Consoles, and after a restart in which the append-only file **brought everything back**. Turn it on only if exceeding a Worker's limit is worse for you than up to 5 minutes of `429`.
 
-**What it does not cover:** data lost without a Redis restart (`FLUSHALL`, a Sentinel promotion, an old backup restored into a server that then runs longer than 5 minutes), requests that run longer than 5 minutes after the loss, and a runtime that goes on after its handler has ended. The age of Redis comes from the Redis server's own clock; do not step that clock while a guard is active.
+**What it does not cover:** data lost without a Redis restart (`FLUSHALL`, a Sentinel promotion, an old backup restored into a server that then runs longer than 5 minutes), requests that run longer than 5 minutes after the loss, and a runtime that goes on after its handler has ended. Each Console, also the STANDBY, looks at Redis every 5 seconds, takes the age of a newly started Redis once and then counts the remaining time with its own monotonic clock, so stepping the clock of the Redis server afterwards changes nothing. A clock that was stepped before any Console saw the new Redis cannot be noticed. Independent of the guard, slots expire by the clock of the Redis server: a large step forward makes slots of running requests expire early. Slew that clock (NTP), do not step it.
 
 ### First upgrade to the persistent Redis
 
