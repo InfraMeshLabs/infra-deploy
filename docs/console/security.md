@@ -154,7 +154,19 @@ The Redis of the HA stack writes an append-only file to the `redis-data` volume 
 - **Releasing a slot does not erase the token from disk.** It stays in the file until Redis rewrites it (`BGREWRITEAOF`, automatic when the file has doubled and is over 64 MB), and after that in old disk blocks, volume snapshots and backups. The same is true for RDB files if you turn them on in your own Redis.
 - Protect the volume, its snapshots and its backups like the Redis password: restrict who can use Docker on the host, and encrypt the disk if your policy asks for it. InfraMesh does not encrypt these values itself.
 - `SLOWLOG`, `MONITOR` and a memory dump of Redis can show tokens too. Do not attach them, or the append-only file, to a public issue. The Console does not write tokens to its logs, metrics or error answers.
-- Traffic between the Console and Redis is not encrypted by default. Keep Redis on a private network, as the bundled stack does. A Redis ACL user for the Console needs the keys `inframesh:*` and scripting (`EVAL`, `EVALSHA`).
+- Traffic between the Console and Redis is not encrypted by default. Keep Redis on a private network, as the bundled stack does. Keep the Console's Redis user separate from people and monitoring, see below.
+
+**A Redis user with only the rights the Console needs** (optional; verified with Redis 8.10.3 in HA mode: capacity, call recovery after a crash, Session Affinity, rate limiting and the restart guard, no denied command):
+
+```
+ACL SETUSER console on >CHANGE_ME resetkeys resetchannels -@all +@read +@write +@scripting +@connection -@dangerous +time +info +config|get ~inframesh:*
+ACL SETUSER monitoring on >CHANGE_ME_TOO -@all +ping +info +dbsize +slowlog|len
+```
+
+- `console` cannot read other keys and cannot use `SLOWLOG GET`, `MONITOR`, `KEYS`, `FLUSHALL`, `CONFIG SET`, `SAVE` or `ACL`. `monitoring` sees numbers only, no keys and no tokens. `+time` is required: without it every Worker with a concurrency limit answers `429`. `+info` is needed by the restart guard only; `+config|get` by the check of the eviction policy at startup.
+- Give `SLOWLOG GET`, `MONITOR` and the default user to administrators only. Do not turn the slow log off to hide tokens; it is what shows a slow Redis. `SLOWLOG RESET` clears it before you share a Redis with support.
+- The compose files pass a password only. Set the user name `SPRING_DATA_REDIS_USERNAME=console` for the Consoles in an override file, `REDIS_PASSWORD` to that user's password, and keep the users in an ACL file (`--aclfile`) on your own Redis - `ACL SETUSER` alone is lost at a restart.
+- Backups: `redis-cli --rdb`, a copy of `appendonlydir`, a volume snapshot and a memory dump contain the same values. Encrypt or delete copies you make for an upgrade.
 
 The Console uses `X-Forwarded-*` headers to determine the original request scheme (which decides whether refresh token cookies get the `Secure` attribute) and the client IP (used by rate limiting), but only on connections that come directly from an address in `INFRAMESH_TRUSTED_PROXIES` (default: none). These headers from any other connection, and `Forwarded`, are ignored. When deploying the Console behind a reverse proxy:
 

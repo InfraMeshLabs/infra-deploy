@@ -98,6 +98,7 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 | ACTIVE process frozen (`docker pause`, `SIGSTOP`) | **not by itself** - its kernel keeps the connection alive; only when the process is ended | then about 0.5–0.8 s | | about 40 s after that (SDK `response-timeout` 30 s) |
 
 - **In-flight requests.** On a graceful stop the old ACTIVE finishes requests it already accepted for DIRECT Nodes (an in-flight 6-second request completed with 200 and ran once). It closes its OUTBOUND connections first, so a request still waiting for an OUTBOUND Node fails with `502` (`WORKER_CONNECTION_FAILED`); the Node reconnects to the new ACTIVE. On a crash or network loss those requests fail; **they are not retried** by HAProxy or the Console. Clients retry if the operation is safe to repeat. Requests an OUTBOUND Node was processing are cancelled when its connection moves.
+- **DIRECT Workers right after a takeover** (Console 0.4.0): the new ACTIVE asks every DIRECT Node for its health and capabilities at once, not at the next 5-second check. Until a Node has answered, requests that need a capability (tools, a response format) are refused with `422` (measured with one Worker: 3-5 s before, none now).
 - **No failback.** When the old Console comes back it stays STANDBY until the current ACTIVE goes away.
 - **Short overlap.** Since Console 0.4.0 the ACTIVE watches its lock connection between checks, so when PostgreSQL ends that session (for example `pg_terminate_backend` or a database restart) the old ACTIVE fences itself at once (measured locally: about 0.05–0.11 s, before the standby took over at 0.7–2.3 s - no overlap was seen). A lost network path is still noticed by the regular checks, as before (see the table above). `balance first` keeps traffic on one Console in that window. On fencing the old ACTIVE also cancels its in-flight DIRECT inference at once (`503 CONSOLE_NOT_ACTIVE` or a stream error event) instead of letting it run through the 30-second graceful period, so it stops sending work to Workers while the new ACTIVE starts. A runtime that ignores the closed connection may still finish generating.
 - **Node health is not overwritten by the old ACTIVE** (Console 0.4.0). In that window the old ACTIVE may still serve requests, but it cannot write Node runtime state (online / health values) after the new ACTIVE takes over: a health update it had already started finishes before the new ACTIVE starts, and the takeover waits for it (usually milliseconds). Each statement of such an update, and each pause inside it, is limited to `INFRAMESH_HA_ACTIVE_VALIDITY` (default 5 s); the database ends one that goes over. This is a limit per statement and per pause, not a limit on the whole takeover. While the old update is still running, the new ACTIVE retries every `INFRAMESH_HA_CHECK_INTERVAL` (default 2 s) and waits at most half of `INFRAMESH_HA_CHECK_TIMEOUT` each time. The log line `guarded writes of the previous active console are still running` means the takeover is waiting.
@@ -131,7 +132,7 @@ The bundled Redis of this HA stack writes its state to an append-only file (`app
 | The last writes are lost (simulated: a host crash or power loss can lose about the last second) | 1 of 4 | 4 | **7** |
 | The volume is lost | 0 of 4 | 4 | **8** |
 
-While the ACTIVE Console stays up it counts its own running requests itself. Only when Redis loses data **and** the Console is replaced within the same few minutes can a Worker exceed its limit, until the old calls end. After such a double failure, drain Workers that must not exceed their limit for `WORKER_CAPACITY_INFLIGHT_TTL` (5 min). Redis is still one container without a replica.
+While the ACTIVE Console stays up it counts its own running requests itself. Only when Redis loses data **and** the Console is replaced within the same few minutes can a Worker exceed its limit, until the old calls end. After such a double failure, drain Workers that must not exceed their limit for `WORKER_CAPACITY_INFLIGHT_TTL` (5 min), or let the Console refuse new requests by itself: [Redis restart guard](#redis-restart-guard-optional). Redis is still one container without a replica.
 
 - **Cost** (local measurement, Docker on one machine): inference throughput and p95 / p99 did not change measurably with `everysec`, also while the file was rewritten; `always` cost about 25 % of the throughput and is not used. A slot writes about 300 bytes. Redis rewrites the file by itself (when it has doubled and is over 64 MB); 1,000,000 keys were back about 1 s after a kill.
 - **Disk full**: Redis refuses writes until there is space again. Workers with a concurrency limit then answer `429` and rate-limited APIs `503`. It resumes by itself.
@@ -145,7 +146,49 @@ While the ACTIVE Console stays up it counts its own running requests itself. Onl
   ```
 
 - **Backup**: not needed. Everything in it expires by itself; an old copy brings back outdated rate limit counters and affinity, not running requests. `down -v` deletes this volume together with the database.
-- **Upgrading an existing HA installation**: `up -d` with the new file recreates the Redis container once and creates the volume. The old container had nothing on disk, so the state starts empty that one time. Do it while both Consoles are stopped, as for every Console upgrade ([below](#operations-runbook)). Going back to the old file also starts empty; the volume stays and is read again when you return.
+- **Upgrading an existing HA installation**: do not simply run `up -d` while requests are running - the old Redis has nothing on disk and is recreated once. Follow [First upgrade to the persistent Redis](#first-upgrade-to-the-persistent-redis).
+
+### Redis restart guard (optional)
+
+`WORKER_CAPACITY_REDIS_RESTART_GUARD=true` (default `false`) makes the Console refuse new requests to Workers with a concurrency limit while slots of older requests may be missing in Redis:
+
+- It blocks when Redis started **less than `WORKER_CAPACITY_INFLIGHT_TTL` (5 min) ago** and this Console became active after that start, or less than the same time before it. A Redis restart later than that does not block: the ACTIVE knows its own requests.
+- Blocked requests get `429 WORKER_CAPACITY_EXCEEDED` (no new error code). The end is always **Redis start + 5 min**. Another failover in between does not extend it; another Redis restart does.
+- Everything else goes on: running requests, the release of their slots, health, management, Workers without a limit.
+- Log: `Redis restart guard: ... remainingSeconds=...` when it starts to refuse and about every 30 seconds after that, `Redis restart guard ended` with the first accepted request. Metric: `inframesh_capacity_reservations_total{result="restart_guard"}`.
+
+**Before you turn it on:** a Redis start is not proof that anything was lost. The guard therefore also blocks for 5 minutes after a **new installation**, after an upgrade that restarts Redis and both Consoles, and after a restart in which the append-only file **brought everything back**. Turn it on only if exceeding a Worker's limit is worse for you than up to 5 minutes of `429`.
+
+**What it does not cover:** data lost without a Redis restart (`FLUSHALL`, a Sentinel promotion, an old backup restored into a server that then runs longer than 5 minutes), requests that run longer than 5 minutes after the loss, and a runtime that goes on after its handler has ended. The age of Redis comes from the Redis server's own clock; do not step that clock while a guard is active.
+
+### First upgrade to the persistent Redis
+
+Only for an HA stack that was started with a compose file without `redis-data`. The old Redis container has nothing on disk, so it cannot be recreated without a moment of empty state; the steps make sure nothing depends on that state.
+
+1. **Stop new requests** at your clients or load balancer (or switch the Workers to drain mode in the Console).
+2. **Wait until running requests have ended**: `docker compose -f docker-compose.ha.yml --env-file .env.ha exec redis sh -c 'redis-cli --scan --pattern "inframesh:inflight:*"'` prints nothing any more. Slots left by a crash disappear 5 minutes after their last refresh; do not delete them.
+3. **Stop both Consoles**: `docker compose -f docker-compose.ha.yml --env-file .env.ha stop console-a console-b`. Back up the database.
+4. **Get the new files** and start Redis alone: `docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled up -d redis`.
+5. **Check it**: `... exec redis redis-cli config get appendonly` answers `yes`, and `... exec redis ls /data/appendonlydir` lists files.
+6. **Start `console-a`**, wait for readiness `200`, then `console-b` ([runbook](#operations-runbook)). OUTBOUND Nodes reconnect by themselves (up to 30 s).
+7. **Allow new requests** again.
+
+If you cannot wait for step 2 (for example very long requests), you can carry the state over. In the **old** container, before step 3, turn the file on while Redis runs, and copy it into the new volume after the Consoles are stopped:
+
+```bash
+C="docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled"
+$C exec redis redis-cli config set appendonly yes          # writes the current state to /data/appendonlydir
+$C exec redis redis-cli info persistence | grep aof_rewrite_in_progress    # wait for :0
+$C stop console-a console-b
+docker cp "$($C ps -q redis)":/data/appendonlydir ./appendonlydir      # contains tokens - see security.md; delete it afterwards
+# now replace the compose file, then:
+$C create redis
+docker cp ./appendonlydir "$($C ps -aq redis)":/data/
+$C up -d redis
+rm -rf ./appendonlydir
+```
+
+**Going back** to the old file: stop both Consoles the same way first. The old Redis starts empty. **Do not delete the `redis-data` volume** and never use `down -v` (it also deletes the database). The volume is read again when you return to the new file; anything in it that has expired is dropped.
 
 Effects of a store outage:
 
@@ -216,14 +259,14 @@ With these, a master that has had no replica for more than about 10 s refuses wr
   | Graceful stop of the ACTIVE | about 2-6 s (Node reconnect) | same, for requests confirmed within 1 s | running requests finish first | running requests finish first |
   | ACTIVE lost its lock (fencing) | about 2-5 s | same, for requests confirmed within 1 s | about 2 s | about 2 s |
   | ACTIVE killed, or its host lost and the lock released | about 1-3 s after the failure: the Worker reports the ended requests after it reconnects | up to the TTL | about 1-2 s after the failure: the new ACTIVE asks the Worker about each call | up to the TTL |
-  | Worker killed or restarted | up to the TTL, or the 5 min termination grace period if the ACTIVE is still running | same | freed when the Console sees the connection close; if the ACTIVE is lost too, up to the TTL | same |
+  | Worker killed or restarted | up to the TTL, or the 5 min termination grace period if the ACTIVE is still running | same | killed: up to the TTL. Stopped normally: running requests finish first | freed when the Console sees the connection close; if the ACTIVE is lost too, up to the TTL |
   | Redis unavailable while slots are being freed | retried every 5 s after a report; otherwise the TTL | up to the TTL | asked again every 1-2 s; otherwise the TTL | up to the TTL |
 
   The times are local measurements of two Consoles on one machine and add to the time the standby needs to take over. A slot is freed only when the Worker says that the request's handler has ended: a handler that ignores its cancel keeps the slot until it really ends, and nothing here proves that an external AI runtime stopped generating. For DIRECT calls the Console stores one random token per running call next to its slot in Redis (same lifetime). It only lets a caller who also has the Node API key ask whether that one call has ended; keep Redis on a private network with a password as before.
 
   "Killed or restarted" Workers are not treated as ended on purpose: the external AI runtime behind a killed Worker can keep computing, and behind a shared address another Worker process answers "unknown" for a call that is still running. A cancelled WebFlux stream counts as ended only when the Worker's code says so (`WorkerCalls.endsOnCancel`), otherwise its slot returns with the TTL. After you rotate a Node API key while a failover is in progress, the slots of that Worker return with the TTL as well. When many Workers are unreachable, the reachable ones are still handled first (measured: 2,000 Workers, half unreachable - 95 % of the reachable slots free after about 10 s).
 
-  The same `WorkerCalls` declaration works for OUTBOUND Workers while the Console is running (SDK 0.1.15): when a client leaves, the slot of a stream whose handler goes on is kept until that handler has ended. Without it the slot is free at once, and more calls than `concurrency` can run. A Worker that is killed reports nothing, so the slots of such streams return after the 5 min grace period, like those of other requests.
+  The same `WorkerCalls` declaration works while the Console is running (SDK 0.1.15), for OUTBOUND Workers and for DIRECT Workers with `DIRECT_WORKER_CALL_STATUS`: when a client leaves or a deadline passes, the slot of a call whose handler goes on is kept until that handler has ended. Without it the slot is free at once, and more calls than `concurrency` can run. A Worker that is killed answers nothing, so such slots return after 5 min.
 
   The Redis files contain the per-call tokens of running calls - see [Security](security.md#redis-files).
 
