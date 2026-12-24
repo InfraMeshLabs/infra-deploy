@@ -168,7 +168,7 @@ Run these commands from the `console/` directory.
 
    Use `--profile redis` instead if that is the profile you use. If you set `COMPOSE_PROFILES` in `.env`, the profile is applied automatically and `--profile` is not needed. Starting Redis does not change any Console setting; Session Affinity and `WORKER_CAPACITY_MODE` are still controlled by `.env`.
 
-   The bundled Redis keeps no data on disk (no volume, persistence off). When a release changes its image (for example `redis:7.4` to `redis:8.10.3`), `up -d` recreates the container and its state starts empty: Session Affinity mappings are rebuilt on the next requests, and with `WORKER_CAPACITY_MODE=REDIS` in-flight reservations of requests still running are lost, so a Worker can briefly exceed its concurrency limit until those requests end. Going back to the previous image behaves the same way. If you run your own Redis, it is not changed; Redis 7.4 remains supported.
+   The bundled Redis keeps no data on disk (no volume, persistence off). When a release changes its image (for example `redis:7.4` to `redis:8.10.3`), `up -d` recreates the container and its state starts empty: Session Affinity mappings are rebuilt on the next requests, and with `WORKER_CAPACITY_MODE=REDIS` in-flight reservations of requests still running are lost. The Console keeps counting its own running requests (0.4.0), but if it is restarted in the same step a Worker can exceed its concurrency limit until the old requests end - let running requests finish first. Going back to the previous image behaves the same way. If you run your own Redis, it is not changed; Redis 7.4 remains supported.
 
    To update only the Console image without starting or recreating its dependencies:
 
