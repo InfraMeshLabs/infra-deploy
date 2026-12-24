@@ -150,10 +150,11 @@ While the ACTIVE Console stays up it counts its own running requests itself. Onl
 
 ### Redis restart guard (optional)
 
-`WORKER_CAPACITY_REDIS_RESTART_GUARD=true` (default `false`) makes the Console refuse new requests to Workers with a concurrency limit while slots of older requests may be missing in Redis:
+`WORKER_CAPACITY_REDIS_RESTART_GUARD=true` (default `false`, high availability only) makes the Console refuse new requests to Workers with a concurrency limit while slots of older requests may be missing in Redis:
 
 - It blocks when Redis started **less than `WORKER_CAPACITY_INFLIGHT_TTL` (5 min) ago** and this Console became active after that start, or less than the same time before it. A Redis restart later than that does not block: the ACTIVE knows its own requests.
 - Blocked requests get `429 WORKER_CAPACITY_EXCEEDED` (no new error code). The end is always **Redis start + 5 min**. Another failover in between does not extend it; another Redis restart does.
+- A single Console (`docker-compose.yml`) never blocks, whatever the setting says. While the guard is off the Console sends Redis no extra command.
 - Everything else goes on: running requests, the release of their slots, health, management, Workers without a limit.
 - Log: `Redis restart guard: ... remainingSeconds=...` when it starts to refuse and about every 30 seconds after that, `Redis restart guard ended` with the first accepted request. Metric: `inframesh_capacity_reservations_total{result="restart_guard"}`.
 
@@ -266,7 +267,7 @@ With these, a master that has had no replica for more than about 10 s refuses wr
 
   "Killed or restarted" Workers are not treated as ended on purpose: the external AI runtime behind a killed Worker can keep computing, and behind a shared address another Worker process answers "unknown" for a call that is still running. A cancelled WebFlux stream counts as ended only when the Worker's code says so (`WorkerCalls.endsOnCancel`), otherwise its slot returns with the TTL. After you rotate a Node API key while a failover is in progress, the slots of that Worker return with the TTL as well. When many Workers are unreachable, the reachable ones are still handled first (measured: 2,000 Workers, half unreachable - 95 % of the reachable slots free after about 10 s).
 
-  The same `WorkerCalls` declaration works while the Console is running (SDK 0.1.15), for OUTBOUND Workers and for DIRECT Workers with `DIRECT_WORKER_CALL_STATUS`: when a client leaves or a deadline passes, the slot of a call whose handler goes on is kept until that handler has ended. Without it the slot is free at once, and more calls than `concurrency` can run. A Worker that is killed answers nothing, so such slots return after 5 min.
+  The same `WorkerCalls` declaration works while the Console is running (SDK 0.1.15), for OUTBOUND Workers and for DIRECT Workers with `DIRECT_WORKER_CALL_STATUS`: when a client leaves or a deadline passes, the slot of a call whose handler goes on is kept until that handler has ended. Without it the slot is free at once, and more calls than `concurrency` can run. A Worker that is killed or hangs answers nothing, so such slots return after 5 min - for OUTBOUND streams on SDK 0.1.15 also without the declaration, because the Console cannot know that there was none.
 
   The Redis files contain the per-call tokens of running calls - see [Security](security.md#redis-files).
 

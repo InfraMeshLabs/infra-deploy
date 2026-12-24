@@ -156,14 +156,14 @@ The Redis of the HA stack writes an append-only file to the `redis-data` volume 
 - `SLOWLOG`, `MONITOR` and a memory dump of Redis can show tokens too. Do not attach them, or the append-only file, to a public issue. The Console does not write tokens to its logs, metrics or error answers.
 - Traffic between the Console and Redis is not encrypted by default. Keep Redis on a private network, as the bundled stack does. Keep the Console's Redis user separate from people and monitoring, see below.
 
-**A Redis user with only the rights the Console needs** (optional; verified with Redis 8.10.3 in HA mode: capacity, call recovery after a crash, Session Affinity, rate limiting and the restart guard, no denied command):
+**A Redis user with only the rights the Console needs** (optional; verified with Redis 8.10.3 in HA mode: capacity, call recovery after a crash, Session Affinity, rate limiting and the restart guard, no denied command; without the guard the same line works without `+info`):
 
 ```
 ACL SETUSER console on >CHANGE_ME resetkeys resetchannels -@all +@read +@write +@scripting +@connection -@dangerous +time +info +config|get ~inframesh:*
 ACL SETUSER monitoring on >CHANGE_ME_TOO -@all +ping +info +dbsize +slowlog|len
 ```
 
-- `console` cannot read other keys and cannot use `SLOWLOG GET`, `MONITOR`, `KEYS`, `FLUSHALL`, `CONFIG SET`, `SAVE` or `ACL`. `monitoring` sees numbers only, no keys and no tokens. `+time` is required: without it every Worker with a concurrency limit answers `429`. `+info` is needed by the restart guard only; `+config|get` by the check of the eviction policy at startup.
+- `console` cannot read other keys and cannot use `SLOWLOG GET`, `MONITOR`, `KEYS`, `FLUSHALL`, `CONFIG SET`, `SAVE` or `ACL`. `monitoring` sees numbers only, no keys and no tokens. `+time` is required: without it every Worker with a concurrency limit answers `429`. `+info` is needed only when `WORKER_CAPACITY_REDIS_RESTART_GUARD=true` (off by default) - leave it out otherwise; `+config|get` by the check of the eviction policy at startup.
 - Give `SLOWLOG GET`, `MONITOR` and the default user to administrators only. Do not turn the slow log off to hide tokens; it is what shows a slow Redis. `SLOWLOG RESET` clears it before you share a Redis with support.
 - The compose files pass a password only. Set the user name `SPRING_DATA_REDIS_USERNAME=console` for the Consoles in an override file, `REDIS_PASSWORD` to that user's password, and keep the users in an ACL file (`--aclfile`) on your own Redis - `ACL SETUSER` alone is lost at a restart.
 - Backups: `redis-cli --rdb`, a copy of `appendonlydir`, a volume snapshot and a memory dump contain the same values. Encrypt or delete copies you make for an upgrade.
