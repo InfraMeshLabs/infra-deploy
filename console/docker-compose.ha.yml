@@ -172,9 +172,13 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
-    # Capacity leases, Session Affinity and Rate Limit counters - TTL based, nothing is written to disk.
+    # Capacity leases, Session Affinity and Rate Limit counters - TTL based. The append-only file keeps them across a restart or a recreated
+    # container, so requests still running keep their slots. everysec: a crash can lose about the last second. It does not make Redis highly
+    # available. The file can hold per-call recovery tokens - protect the volume and its backups (docs/console/security.md).
     # noeviction (the Redis default, made explicit): when memory is full writes fail instead of evicting capacity leases or rate limit state - a support condition (docs/console/security.md).
-    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly no --maxmemory-policy noeviction $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --save '' --appendonly yes --appendfsync everysec --maxmemory-policy noeviction $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -191,3 +195,4 @@ networks:
 
 volumes:
   postgres-data:
+  redis-data:

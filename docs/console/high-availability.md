@@ -115,9 +115,37 @@ Measured on this stack (HAProxy 3.2, bundled PostgreSQL / Redis, real Worker on 
 
 ## Shared PostgreSQL and Redis
 
-**Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:8.10.3` without persistence. They are single points of failure.
+**Bundled** (`--profile bundled`): one `postgres:16` with `tcp_keepalives_idle=10`, `tcp_keepalives_interval=5`, `tcp_keepalives_count=3` (`PG_TCP_KEEPALIVES_*`), and one `redis:8.10.3` with an append-only file on the `redis-data` volume ([below](#bundled-redis-persistence)). They are single points of failure.
 
 **Your own** PostgreSQL / Redis: set `SPRING_DB_HOST`, `SPRING_DB_PORT`, `REDIS_HOST`, `REDIS_PORT` (and `REDIS_PASSWORD`) in `.env.ha` and start without `--profile bundled`. Their own failover (replicas, Sentinel, managed services) is outside InfraMesh; for connecting to your own Redis Sentinel see [Redis Sentinel](#redis-sentinel-your-own). Set TCP keepalive on the PostgreSQL server too — without it a Console that disappears from the network keeps its lock until the operating system gives up (often hours), and no failover happens. Lower values detect faster but react to short network hiccups; detection time is roughly `idle + interval × count`.
+
+### Bundled Redis persistence
+
+The bundled Redis of this HA stack writes its state to an append-only file (`appendonly yes`, `appendfsync everysec`) on the `redis-data` volume, so the capacity slots of running requests survive a restart or a recreated Redis container - also when the ACTIVE Console is lost at the same moment. The single-Console stack and your own Redis are not changed.
+
+**It does not prevent every loss.** Tested with four running calls on a Worker with `concurrency` 4:
+
+| What happened to Redis | Slots kept | Calls that really ran at once: Console stays up | ... and the ACTIVE Console is killed too |
+| --- | --- | --- | --- |
+| Restart, `SIGKILL`, container recreated | 4 of 4 | 4 | 4 (without persistence: 8) |
+| The last writes are lost (simulated: a host crash or power loss can lose about the last second) | 1 of 4 | 4 | **7** |
+| The volume is lost | 0 of 4 | 4 | **8** |
+
+While the ACTIVE Console stays up it counts its own running requests itself. Only when Redis loses data **and** the Console is replaced within the same few minutes can a Worker exceed its limit, until the old calls end. After such a double failure, drain Workers that must not exceed their limit for `WORKER_CAPACITY_INFLIGHT_TTL` (5 min). Redis is still one container without a replica.
+
+- **Cost** (local measurement, Docker on one machine): inference throughput and p95 / p99 did not change measurably with `everysec`, also while the file was rewritten; `always` cost about 25 % of the throughput and is not used. A slot writes about 300 bytes. Redis rewrites the file by itself (when it has doubled and is over 64 MB); 1,000,000 keys were back about 1 s after a kill.
+- **Disk full**: Redis refuses writes until there is space again. Workers with a concurrency limit then answer `429` and rate-limited APIs `503`. It resumes by itself.
+- **Damaged file**: a cut-off end is repaired at start. Damage in the middle stops Redis from starting (its log says `Bad file format`). Repair it, which drops everything after the damage, or delete the volume:
+
+  ```bash
+  docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled stop redis
+  docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled run --rm --no-deps redis \
+    sh -c 'cd /data/appendonlydir && redis-check-aof --fix appendonly.aof.manifest'
+  docker compose -f docker-compose.ha.yml --env-file .env.ha --profile bundled up -d redis
+  ```
+
+- **Backup**: not needed. Everything in it expires by itself; an old copy brings back outdated rate limit counters and affinity, not running requests. `down -v` deletes this volume together with the database.
+- **Upgrading an existing HA installation**: `up -d` with the new file recreates the Redis container once and creates the volume. The old container had nothing on disk, so the state starts empty that one time. Do it while both Consoles are stopped, as for every Console upgrade ([below](#operations-runbook)). Going back to the old file also starts empty; the volume stays and is read again when you return.
 
 Effects of a store outage:
 
@@ -193,12 +221,14 @@ With these, a master that has had no replica for more than about 10 s refuses wr
 
   The times are local measurements of two Consoles on one machine and add to the time the standby needs to take over. A slot is freed only when the Worker says that the request's handler has ended: a handler that ignores its cancel keeps the slot until it really ends, and nothing here proves that an external AI runtime stopped generating. For DIRECT calls the Console stores one random token per running call next to its slot in Redis (same lifetime). It only lets a caller who also has the Node API key ask whether that one call has ended; keep Redis on a private network with a password as before.
 
-  "Killed or restarted" Workers are not treated as ended on purpose: the external AI runtime behind a killed Worker can keep computing, and behind a shared address another Worker process answers "unknown" for a call that is still running. A cancelled WebFlux stream counts as ended only when the Worker's code says so (`DirectCalls.endsOnCancel`), otherwise its slot returns with the TTL. After you rotate a Node API key while a failover is in progress, the slots of that Worker return with the TTL as well. When many Workers are unreachable, the reachable ones are still handled first (measured: 2,000 Workers, half unreachable - 95 % of the reachable slots free after about 10 s).
+  "Killed or restarted" Workers are not treated as ended on purpose: the external AI runtime behind a killed Worker can keep computing, and behind a shared address another Worker process answers "unknown" for a call that is still running. A cancelled WebFlux stream counts as ended only when the Worker's code says so (`WorkerCalls.endsOnCancel`), otherwise its slot returns with the TTL. After you rotate a Node API key while a failover is in progress, the slots of that Worker return with the TTL as well. When many Workers are unreachable, the reachable ones are still handled first (measured: 2,000 Workers, half unreachable - 95 % of the reachable slots free after about 10 s).
 
-  If you turn on Redis persistence (AOF / RDB), the files and backups contain the per-call tokens of the calls running at that moment. They are useless once the call has ended, but protect the files like the Redis password.
+  The same `WorkerCalls` declaration works for OUTBOUND Workers while the Console is running (SDK 0.1.15): when a client leaves, the slot of a stream whose handler goes on is kept until that handler has ended. Without it the slot is free at once, and more calls than `concurrency` can run. A Worker that is killed reports nothing, so the slots of such streams return after the 5 min grace period, like those of other requests.
+
+  The Redis files contain the per-call tokens of running calls - see [Security](security.md#redis-files).
 
   Times are local measurements with a Worker at concurrency 1, not guarantees. A request that ignores cancellation keeps its slot until its handler really ends. "Ended" means the Worker's handler returned: an external runtime that ignores the closed connection may still be generating. Do **not** delete Redis keys to speed this up — the reservations may still belong to requests in progress.
-- **Redis is a single point of failure unless you run your own Sentinel** ([Redis Sentinel](#redis-sentinel-your-own)). The bundled Redis has no replica and no persistence: restarting it drops all capacity reservations. The ACTIVE keeps counting its own running requests, so the limits hold while it stays up; if it is also killed or replaced before those requests end, Workers can exceed their concurrency limit until then. To cover that case too, run your own Redis with `appendonly yes`.
+- **Redis is a single point of failure unless you run your own Sentinel** ([Redis Sentinel](#redis-sentinel-your-own)). The bundled Redis has no replica. Its slots survive a restart, but not every loss - see [Bundled Redis persistence](#bundled-redis-persistence).
 - **Many OUTBOUND Nodes behind one address reconnect in steps after failover.** The Console counts OUTBOUND handshakes that are still being authenticated against the `ws-handshake-fail-ip` limit (60 per 5 minutes per source IP). When more than 60 Nodes behind one NAT or proxy address reconnect at the same moment, some get `429`. While other handshakes from that address are still being checked on this Console, the `429` carries `Retry-After: 1` (Console 0.4.0), so a Node on SDK 0.1.15 (not yet released; 0.1.14 is the published version and retries on its normal backoff) tries again a second later; the limit itself is unchanged. In a local test with 1,000 Nodes on one address (single Console restart, not a full failover test), all were back about 25 s after the restart with Redis or in-memory rate limits. When the limit is filled by real failed attempts, or by attempts this Console cannot see (another Console, or the previous ACTIVE in the shared Redis counter), `Retry-After` is the rest of the window (up to 5 minutes). If many Nodes share one address on a trusted network and a larger failure budget is acceptable, raise `inframesh.rate-limit.buckets.ws-handshake-fail-ip.limit` (this also raises the number of failed attempts allowed from that address).
 - Only one Console serves at a time — HA adds availability, not capacity.
 - **HAProxy is a single point of failure.** If it stops, nothing reaches either Console (`restart: unless-stopped` restarts a crashed HAProxy). For load balancer redundancy run two load balancers with a floating address (for example keepalived / VRRP) or a managed load balancer that meets the [contract](#load-balancer-contract); this is outside this stack.

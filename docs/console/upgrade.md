@@ -170,6 +170,8 @@ Run these commands from the `console/` directory.
 
    The bundled Redis keeps no data on disk (no volume, persistence off). When a release changes its image (for example `redis:7.4` to `redis:8.10.3`), `up -d` recreates the container and its state starts empty: Session Affinity mappings are rebuilt on the next requests, and with `WORKER_CAPACITY_MODE=REDIS` in-flight reservations of requests still running are lost. The Console keeps counting its own running requests (0.4.0), but if it is restarted in the same step a Worker can exceed its concurrency limit until the old requests end - let running requests finish first. Going back to the previous image behaves the same way. If you run your own Redis, it is not changed; Redis 7.4 remains supported.
 
+   The HA stack (`docker-compose.ha.yml`) is different: its Redis keeps an append-only file on the `redis-data` volume. See [Bundled Redis persistence](high-availability.md#bundled-redis-persistence) for the first upgrade.
+
    To update only the Console image without starting or recreating its dependencies:
 
    ```bash

@@ -146,6 +146,16 @@ The Compose stack publishes only the Console port (`INFRA_CONSOLE_PORT`, default
 
 If you use Redis (Session Affinity, `WORKER_CAPACITY_MODE=REDIS` or Redis rate limiting), set `REDIS_PASSWORD` and use `maxmemory-policy noeviction` - it is a support condition. The bundled compose files start Redis with `--maxmemory-policy noeviction` (the Redis default, made explicit); an external or managed Redis must be set the same way. An evicting policy (`allkeys-lru`, `volatile-*`) can drop rate limit counters and capacity reservations under memory pressure, which reopens those limits. The Console logs one warning at startup in either case; it does not refuse to start, and a managed Redis that blocks `CONFIG` only gets an informational message.
 
+#### Redis files
+
+The Redis of the HA stack writes an append-only file to the `redis-data` volume (`appendonlydir`, mode `0700`, files `0600`, owned by the container's `redis` user). It holds capacity slots, Session Affinity keys (team and session ids), rate limit counters under hashed keys, and **one plain random token for every running DIRECT call** to a Worker that declares `DIRECT_WORKER_CALL_STATUS`. No prompt, answer, API key or password is written.
+
+- A token only lets a caller who **also has that Worker's Node API key** ask whether that one call has ended. It cannot start, read or cancel anything, and it is useless about 10 minutes after the call ended.
+- **Releasing a slot does not erase the token from disk.** It stays in the file until Redis rewrites it (`BGREWRITEAOF`, automatic when the file has doubled and is over 64 MB), and after that in old disk blocks, volume snapshots and backups. The same is true for RDB files if you turn them on in your own Redis.
+- Protect the volume, its snapshots and its backups like the Redis password: restrict who can use Docker on the host, and encrypt the disk if your policy asks for it. InfraMesh does not encrypt these values itself.
+- `SLOWLOG`, `MONITOR` and a memory dump of Redis can show tokens too. Do not attach them, or the append-only file, to a public issue. The Console does not write tokens to its logs, metrics or error answers.
+- Traffic between the Console and Redis is not encrypted by default. Keep Redis on a private network, as the bundled stack does. A Redis ACL user for the Console needs the keys `inframesh:*` and scripting (`EVAL`, `EVALSHA`).
+
 The Console uses `X-Forwarded-*` headers to determine the original request scheme (which decides whether refresh token cookies get the `Secure` attribute) and the client IP (used by rate limiting), but only on connections that come directly from an address in `INFRAMESH_TRUSTED_PROXIES` (default: none). These headers from any other connection, and `Forwarded`, are ignored. When deploying the Console behind a reverse proxy:
 
 - List only the proxy's own address in `INFRAMESH_TRUSTED_PROXIES` (`/32`), never a network range.
