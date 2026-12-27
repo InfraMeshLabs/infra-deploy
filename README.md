@@ -99,7 +99,9 @@ Redis is not started by default — see [Redis](docs/console/installation.md#red
 
 ```text
                   ┌───────────────────────┐
-                  │   InfraMesh Console   │   host :INFRA_CONSOLE_PORT → :8080
+                  │        HAProxy        │   host :INFRA_CONSOLE_PORT → :8080
+                  ├───────────────────────┤
+                  │   InfraMesh Console   │   not published
                   └───────────┬───────────┘
                 ┌─────────────┴─────────────┐
                 ▼                           ▼
@@ -110,11 +112,13 @@ Redis is not started by default — see [Redis](docs/console/installation.md#red
 
 | Service | Image | Notes |
 | --- | --- | --- |
-| `console` | `ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.3.0}` | Frontend, REST API and Node WebSocket on HTTP `:8080`. Runs with the `prod` profile. |
+| `haproxy` | `haproxy:3.2-alpine` | The only published entry point. Sends the inference API to the Console's inference listener and everything else to its port 8080. |
+| `console` | `ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.4.0}` | Frontend, REST API, inference and Node WebSocket. Runs with the `prod` profile. |
 | `postgres` | `postgres:16` | Database `infra_mesh`. Data persisted in the `postgres-data` volume. |
 | `redis` | `redis:8.10.3` | Optional, only started with `--profile affinity` or `--profile redis`. Holds Session Affinity and shared Worker Capacity state (TTL-based, no volume). |
 
-- Only the Console port is published to the host. Change it with `INFRA_CONSOLE_PORT` in `console/.env`.
+- Only one port is published to the host. Change it with `INFRA_CONSOLE_PORT` in `console/.env`.
+- Coming from 0.3.0 or earlier, where the Console published the port itself: see [Upgrading](docs/console/upgrade.md#to-040-haproxy-is-part-of-the-default-stack).
 - For two Consoles in Active-Passive mode behind HAProxy use `console/docker-compose.ha.yml` instead — see [High Availability](docs/console/high-availability.md). It needs a Console release with HA (after 0.3.0).
 - Router and Worker nodes are not part of this stack. To run actual inference, deploy or connect them separately (see [Related Projects](#related-projects)).
 
@@ -127,7 +131,7 @@ All settings are in `console/.env` — see [Configuration](docs/console/configur
 The Console image tag is set in `console/.env`:
 
 ```env
-INFRA_CONSOLE_VERSION=0.3.0
+INFRA_CONSOLE_VERSION=0.4.0
 ```
 
 The default is a pinned version so that a deployment always reproduces the same Console. `INFRA_CONSOLE_VERSION=latest` is also available if you explicitly want to track the newest release. See [Upgrading](docs/console/upgrade.md).
@@ -224,7 +228,7 @@ infra-deploy
 │   ├── docker-compose.yml
 │   ├── .env.ha.example        (Active-Passive HA)
 │   ├── docker-compose.ha.yml  (Active-Passive HA)
-│   └── haproxy/haproxy.cfg    (Active-Passive HA)
+│   └── haproxy/               (single.cfg, haproxy.cfg for HA)
 └── docs/
     ├── releases.md
     └── console/

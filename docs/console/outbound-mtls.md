@@ -16,8 +16,7 @@ Browser / API / inference ──────────▶ HAProxy :8080 ──
 | Single Console | `docker compose -f docker-compose.yml -f docker-compose.outbound-mtls.yml up -d` |
 | Active-Passive HA | `docker compose -f docker-compose.ha.yml -f docker-compose.ha.outbound-mtls.yml --env-file .env.ha up -d` |
 
-- **Single Console:** the override adds an HAProxy in front of the Console and removes the Console's published port, so the mTLS entry point cannot be bypassed through it. Switching an existing stack recreates its network (`docker compose down`, then `up -d`; volumes are kept).
-- **HA:** the Consoles already publish no port, and HAProxy keeps its normal entry point.
+- The override adds the entry point to the HAProxy that is already part of the stack. The Consoles publish no port, so it cannot be bypassed through one. `up -d` is enough to turn it on or off (HAProxy and the Console restart).
 - **Both stacks:** a WebSocket upgrade on the normal entry point (`INFRA_CONSOLE_PORT`) is answered with `403`, whatever the path, and so is any path containing `/ws/` (after URL-decoding, any case). The mTLS entry point serves only `/ws/v1/nodes/connect`; everything else returns `404`.
 
 | Variable | Default | Meaning |
@@ -26,7 +25,7 @@ Browser / API / inference ──────────▶ HAProxy :8080 ──
 | `OUTBOUND_MTLS_CERT_DIR` | `./outbound-mtls` | Host directory with `server.pem` and `client-ca.pem` (read-only mount). Keep it outside this repository. |
 | `HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT` | the port HAProxy accepted on | Public port when a load balancer in front changes it (digits only) |
 | `NODE_OUTBOUND_REQUIRE_TRUSTED_PROXY` | `true` with these overrides | The Console accepts OUTBOUND connections only from HAProxy (actual TCP peer = `INFRAMESH_TRUSTED_PROXIES`). Set `false` only to go back to network isolation alone. |
-| `INFRAMESH_SUBNET` / `HAPROXY_IP` | `172.30.251.0/24` / `172.30.251.10` | Single stack only: Docker network and HAProxy's fixed address. Keep `INFRAMESH_TRUSTED_PROXIES` equal to `HAPROXY_IP/32`. HA uses `INFRAMESH_HA_SUBNET` as before. |
+| `INFRAMESH_SUBNET` / `HAPROXY_IP` | `172.30.251.0/24` / `172.30.251.10` | Single stack only: network between HAProxy and the Console, and HAProxy's fixed address in it. HA uses `INFRAMESH_HA_SUBNET` as before. |
 
 ## Certificates
 

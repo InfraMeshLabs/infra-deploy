@@ -149,7 +149,7 @@ Run these commands from the `console/` directory.
 2. **Change the version** in `console/.env`:
 
    ```env
-   INFRA_CONSOLE_VERSION=0.3.0
+   INFRA_CONSOLE_VERSION=0.4.0
    ```
 
 3. **Pull the new image and restart:**
@@ -192,12 +192,56 @@ Run these commands from the `console/` directory.
 
 Pull the latest `infra-deploy` changes first (`git pull`) when a release changes `console/docker-compose.yml` or `console/.env.example`. Check `git status` for local changes before pulling. `.env` is not tracked by Git and is not updated by the pull: compare `.env.example` with your existing `.env`, add any newly required variables by hand, and keep your existing secrets. Never overwrite `.env` with `.env.example`.
 
+### To 0.4.0: HAProxy is part of the default stack
+
+Up to 0.3.0 the Console published `INFRA_CONSOLE_PORT` itself. From 0.4.0 a small HAProxy container publishes it, and the Console is reachable only through HAProxy. The port, all URLs, `.env` secrets, volumes, API keys and Node settings stay the same. The reason: a client that leaves before an answer has started is now noticed, and the Worker call is cancelled ([Inference listener](configuration.md#inference-listener-console-040)).
+
+**Files and image belong together.** The new `docker-compose.yml` needs image 0.4.0 or later: 0.3.0 has no inference listener, so inference would answer `503`. Change `INFRA_CONSOLE_VERSION` in `.env` in the same step.
+
+Steps, from the `console/` directory:
+
+```bash
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" infra_mesh' > backup.sql   # and keep a copy of .env
+git pull
+# .env: INFRA_CONSOLE_VERSION=0.4.0
+docker compose pull          # with your --profile, if you use Redis
+docker compose up -d
+docker compose ps            # haproxy, console, postgres
+curl -fsS http://localhost:8080/api/health/ready
+```
+
+- **No `docker compose down` is needed.** PostgreSQL and Redis are not recreated, and the network they are in does not change; HAProxy and the Console get a second one. Measured on one machine with a small database: 8.5 s without answers (the Console restart), DIRECT and OUTBOUND Workers served again after 8-10 s. OUTBOUND Nodes reconnect by themselves, also on SDK 0.1.14. A large database adds the time of its migrations - see the release notes.
+- Users sign in once more: access tokens of 0.3.0 are not accepted by 0.4.0.
+- **Check before**, only if it applies to you:
+
+| You have | Do |
+|---|---|
+| Your own reverse proxy in front (HTTPS) | Set `HAPROXY_FORWARDED_PROTO=https`, and change `INFRAMESH_TRUSTED_PROXIES` to the address **HAProxy** sees. For a proxy on the Docker host that is `172.30.251.1/32`, no longer the gateway of the old network. If you leave the old value, all clients count as one address and share one rate limit, and the cookie loses `Secure`. See [HTTPS and Reverse Proxy](installation.md#https-and-reverse-proxy) |
+| An override file that sets `ports` of `console` (for example loopback only) | Remove it and use `INFRA_CONSOLE_PORT=127.0.0.1:8080`. Otherwise the Console keeps a second, direct entry point, or `up` fails because the port is used twice |
+| A container that calls `http://console:8080` in the Compose network | It still works for the REST API and OUTBOUND Nodes. Inference clients should use the published port, where abandoned requests are cancelled |
+| The range `172.30.251.0/24` in use, or a second stack on this host | Set `INFRAMESH_SUBNET` and `HAPROXY_IP`. On a conflict `up -d` stops with `Pool overlaps` before anything is changed |
+| `docker-compose.inference-proxy.yml` or `docker-compose.inference-listener.yml` from a development version | Drop them from your command - they are gone, the default does the same. That stack had another network: run `docker compose down` once (without `-v`), then `up -d` |
+
+**Going back.** Two different cases:
+
+- *Only the inference path*: set `INFERENCE_LISTENER_ENABLED=false` and `HAPROXY_INFERENCE_BACKEND=consoles`, then `docker compose up -d`. HAProxy stays; inference is served from port 8080 as in 0.3.0.
+- *To 0.3.0*: the database schema was migrated, so 0.3.0 does not start on it. Stop the Console and HAProxy, check out the old files, and restore `backup.sql` into an **empty** database. Keep the migrated one until you are sure, for example by renaming it - nothing below deletes a volume, and data written after the upgrade is not in the backup:
+
+```bash
+docker compose stop console haproxy && docker compose rm -f haproxy
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE infra_mesh RENAME TO infra_mesh_v040" -c "CREATE DATABASE infra_mesh"'
+docker compose exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d infra_mesh' < backup.sql
+git checkout v0.3.0          # and INFRA_CONSOLE_VERSION=0.3.0 in .env
+docker compose up -d
+docker network rm inframesh-console_edge
+```
+
 ### Version policy
 
 Two kinds of tags are published to `ghcr.io/inframeshlabs/infra-console`:
 
 ```text
-0.3.0     a specific release
+0.4.0     a specific release
 latest    the newest release
 ```
 

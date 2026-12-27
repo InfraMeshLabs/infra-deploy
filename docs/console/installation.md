@@ -5,7 +5,9 @@ Runs InfraMesh Console and PostgreSQL with Docker Compose. Redis is [optional](#
 Docker is the current official way to run the Console (Docker-first). Native standalone distributions are temporarily suspended after v0.3.0; Homebrew (macOS) and a Windows installer are planned. To move a standalone installation to Docker, see [Moving from Standalone (v0.3.0) to Docker](upgrade.md#moving-from-standalone-v030-to-docker).
 
 ```text
-              InfraMesh Console  (Frontend + REST API + Node WebSocket, :8080)
+                 HAProxy  (:8080 = INFRA_CONSOLE_PORT, the only published port)
+                    │
+              InfraMesh Console  (Frontend + REST API + Node WebSocket, inference)
                  /          \
                 ▼            ▼
           PostgreSQL        Redis (optional)
@@ -19,7 +21,7 @@ Docker is the current official way to run the Console (Docker-first). Native sta
 Not required: an `infra-console` checkout, Java, Node.js, Gradle, a Docker build, `docker login ghcr.io`, or a GitHub Personal Access Token. The Console image is public:
 
 ```bash
-docker pull ghcr.io/inframeshlabs/infra-console:0.3.0
+docker pull ghcr.io/inframeshlabs/infra-console:0.4.0
 ```
 
 ## Install
@@ -57,7 +59,9 @@ Notes:
 - The Console starts after PostgreSQL is healthy, and creates its schema with Flyway on startup. An empty database is fine.
 - When Redis is started with the `affinity` or `redis` profile, Compose also waits for it to become healthy. The Redis dependency is optional (`required: false`), so without a profile it is ignored, and if Redis does not start or become healthy Compose warns instead of failing — check `docker compose ps` and the Console log.
 - The image runs with `SPRING_PROFILES_ACTIVE=prod`. Do not override it; the `local` profile and its development defaults are not part of the image.
-- PostgreSQL and Redis are not published to the host. Only the Console port is.
+- Only HAProxy is published to the host. The Console, PostgreSQL and Redis are not.
+- Until the Console has started completely (database migrated, bootstrap admin created) HAProxy answers `503`. `GET /api/health/ready` returns `200` from then on, and the first sign-in works at once.
+- HAProxy and the Console share a small Docker network of their own (`172.30.251.0/24`). If that range is in use, `up -d` stops with `Pool overlaps` and changes nothing: set `INFRAMESH_SUBNET` and `HAPROXY_IP` in `.env`.
 - The default stack has no Redis. Authentication, organizations and teams, node management, every routing strategy and inference all work without it.
 
 ## Redis (optional)
@@ -157,7 +161,7 @@ Only the host part of the address changes between these cases. The Console uses 
 
 ## HTTPS and Reverse Proxy
 
-The Console image serves HTTP on `:8080`. This repository does not include Nginx, Caddy or any other proxy. If you need HTTPS, put your own reverse proxy or load balancer in front:
+The stack serves HTTP on `INFRA_CONSOLE_PORT` through its own HAProxy, which does not terminate TLS. If you need HTTPS, put your own reverse proxy or load balancer in front:
 
 ```text
 Client
@@ -166,26 +170,34 @@ Client
 Nginx / Caddy / Traefik / Load Balancer   (terminates TLS)
    │ HTTP
    ▼
-InfraMesh Console :8080
+HAProxy of this stack (INFRA_CONSOLE_PORT) ──▶ InfraMesh Console
 ```
 
 For any deployment that other users or networks reach, use HTTPS. The Console does not refuse plain HTTP (local and closed-network use), but over HTTP the login password, tokens and the refresh token cookie travel unencrypted.
 
-The Console only honours `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` on connections that come **directly** from an address listed in `INFRAMESH_TRUSTED_PROXIES`. The default is empty: no proxy is trusted, private and loopback addresses are not trusted automatically, and these headers from any other connection are ignored. RFC 7239 `Forwarded` and `X-Forwarded-Prefix` are not supported.
+Put these in `console/.env` for a proxy in front of the stack:
+
+```env
+HAPROXY_FORWARDED_PROTO=https
+INFRAMESH_TRUSTED_PROXIES=<address of your proxy as HAProxy sees it>/32
+```
+
+HAProxy sets `X-Forwarded-Proto`, `-Host` and `-Port` itself and appends to `X-Forwarded-For`; what clients send in the first three is never passed on. The Console takes the client address from `X-Forwarded-For`: the right-most one that is neither this HAProxy nor listed in `INFRAMESH_TRUSTED_PROXIES`. The default is empty: private and loopback addresses are not trusted automatically. RFC 7239 `Forwarded` and `X-Forwarded-Prefix` are not supported.
 
 The proxy must:
 
-- Terminate TLS and send `X-Forwarded-Proto: https` and `X-Forwarded-For`, overwriting any `X-Forwarded-Proto` / `X-Forwarded-Host` / `X-Forwarded-Port` the client sent (append to `X-Forwarded-For`; the Console reads it from the right).
-- Be listed in `INFRAMESH_TRUSTED_PROXIES` in `console/.env` with the address the Console sees it connect from - comma-separated CIDR, a single address as `/32` (IPv6 `/128`). A value without `/` is read as a regular expression, and an invalid value stops the Console from starting. List only your real proxy; never a whole network range or `0.0.0.0/0`, since every address listed can set the client IP and the HTTPS flag.
+- Terminate TLS, append the client address to `X-Forwarded-For` and pass on the `Host` header.
+- Close its connection to HAProxy when a client goes away, and not buffer streamed responses, so that an abandoned request is cancelled.
+- Be listed in `INFRAMESH_TRUSTED_PROXIES` in `console/.env` with the address HAProxy sees it connect from - comma-separated CIDR, a single address as `/32` (IPv6 `/128`). A value without `/` is read as a regular expression, and an invalid value stops the Console from starting. List only your real proxy; never a whole network range or `0.0.0.0/0`, since every address listed can set the client IP and the HTTPS flag.
 - Pass WebSocket upgrades for `/ws/v1/nodes/connect` (used by OUTBOUND Worker/Router nodes) and keep idle connections open longer than the node heartbeat interval (10 seconds by default).
 
-With this in place the refresh token cookie is issued as `HttpOnly; Secure; SameSite=Lax` (path `/api/auth`) and token refresh works over HTTPS. Without `INFRAMESH_TRUSTED_PROXIES`, sign-in still works behind an HTTPS proxy but the cookie has no `Secure` attribute - set it when you upgrade from a release that trusted these headers from any client. A client that connects to the Console directly cannot turn `Secure` on or change its client IP by sending these headers.
+With this in place the refresh token cookie is issued as `HttpOnly; Secure; SameSite=Lax` (path `/api/auth`) and token refresh works over HTTPS. Without `HAPROXY_FORWARDED_PROTO=https` sign-in still works but the cookie has no `Secure` attribute. Without `INFRAMESH_TRUSTED_PROXIES` every client has the address of your proxy: they share one rate limit, so one client's failed sign-ins can lock out the others. A client cannot turn `Secure` on or change its client IP by sending these headers.
 
 Where the proxy runs decides what to list:
 
-- **Proxy container in the same Compose network**: give it a fixed address and list that address as `/32`. Listing the network range would let any container in it (for example a Worker) forge the headers.
-- **Proxy on the Docker host**: the Console sees the Docker network gateway address. Then publish the Console port only on loopback (`127.0.0.1:${INFRA_CONSOLE_PORT}:8080` in `docker-compose.yml` or an override file), so that nothing else reaches the Console through the same gateway address.
-- Either way, make sure clients cannot reach the Console port directly, bypassing the proxy (by default the Compose stack publishes it on all host interfaces).
+- **Proxy container in this Compose project**: attach it to the `edge` network with a fixed address, let it call `http://haproxy:8080` and list that address as `/32`. Listing the network range would let any container in it (for example a Worker) forge the headers.
+- **Proxy on the Docker host**: HAProxy sees the gateway address of the `edge` network (`172.30.251.1` by default). Then publish only on loopback (`INFRA_CONSOLE_PORT=127.0.0.1:8080` in `.env`; set `ALLOWED_ORIGIN_PATTERNS` too, its default is built from this value), so that nothing else reaches HAProxy through the same gateway address.
+- Either way, make sure clients cannot reach `INFRA_CONSOLE_PORT` directly, bypassing your proxy (by default it is published on all host interfaces).
 
 In the browser, tabs of the same Console coordinate sign-in, refresh and sign-out with the Web Locks API, which browsers only offer on secure origins (HTTPS or `localhost`). Over plain HTTP from another host the Console still works and resolves concurrent refreshes on the server side.
 

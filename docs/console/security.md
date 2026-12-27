@@ -142,7 +142,7 @@ The command syntax may differ between Tailscale versions. Check `tailscale serve
 
 ### Docker
 
-The Compose stack publishes only the Console port (`INFRA_CONSOLE_PORT`, default `8080`) on all host interfaces. PostgreSQL and Redis are not published. Restrict access to the Console port with your firewall or security groups, and put a reverse proxy in front for HTTPS.
+The Compose stack publishes only `INFRA_CONSOLE_PORT` (default `8080`, HAProxy) on all host interfaces. The Console's own ports, PostgreSQL and Redis are not published; do not add them. Restrict access to that port with your firewall or security groups, and put a reverse proxy in front for HTTPS.
 
 If you use Redis (Session Affinity, `WORKER_CAPACITY_MODE=REDIS` or Redis rate limiting), set `REDIS_PASSWORD` and use `maxmemory-policy noeviction` - it is a support condition. The bundled compose files start Redis with `--maxmemory-policy noeviction` (the Redis default, made explicit); an external or managed Redis must be set the same way. An evicting policy (`allkeys-lru`, `volatile-*`) can drop rate limit counters and capacity reservations under memory pressure, which reopens those limits. The Console logs one warning at startup in either case; it does not refuse to start, and a managed Redis that blocks `CONFIG` only gets an informational message.
 
