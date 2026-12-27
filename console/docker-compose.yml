@@ -1,7 +1,9 @@
-# InfraMesh Console stack (Console + PostgreSQL, optionally Redis).
+# InfraMesh Console stack (HAProxy + Console + PostgreSQL, optionally Redis). Needs Console 0.4.0+.
+# HAProxy is the only published entry point (INFRA_CONSOLE_PORT). It sends the inference API to the Console's inference listener (port 8081, notices a
+# client that leaves before the answer and cancels the Worker call) and everything else - UI, REST API, OUTBOUND Node WebSocket - to port 8080.
 # Redis is optional infrastructure - only needed for Session Affinity or shared Worker Capacity (multiple Consoles).
 # It is not part of the default stack:
-#   docker compose up -d                       # Console + PostgreSQL
+#   docker compose up -d                       # HAProxy + Console + PostgreSQL
 #   docker compose --profile affinity up -d    # + Redis (set INFRAMESH_SESSION_AFFINITY_ENABLED=true in .env)
 #   docker compose --profile redis up -d       # + Redis (set WORKER_CAPACITY_MODE=REDIS in .env). Both profiles start the same Redis.
 # Values are read from the .env file in this directory (see .env.example).
@@ -10,11 +12,9 @@ name: inframesh-console
 services:
   console:
     # Official public image. No build, no registry login required.
-    image: ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.3.0}
+    image: ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.4.0}
     restart: unless-stopped
-    ports:
-      # Frontend, REST API and the OUTBOUND Node WebSocket (/ws/v1/nodes/connect) all share this port.
-      - "${INFRA_CONSOLE_PORT:-8080}:8080"
+    # No published port - clients and Nodes go through HAProxy below.
     extra_hosts:
       # Lets the Console reach runtimes on the Docker host (Ollama, vLLM, ...) at
       # http://host.docker.internal:<port>. Docker Desktop provides this name by default;
@@ -42,9 +42,14 @@ services:
       INFRA_ADMIN_NICKNAME: ${INFRA_ADMIN_NICKNAME:-admin}
       INFRA_ADMIN_EMAIL: ${INFRA_ADMIN_EMAIL:-admin@infra-console.local}
       ALLOWED_ORIGIN_PATTERNS: ${ALLOWED_ORIGIN_PATTERNS:-http://localhost:${INFRA_CONSOLE_PORT:-8080}}
-      # Reverse proxy addresses whose X-Forwarded-* the Console honours (comma-separated CIDR, /32 for one IP). Empty = none.
-      # Behind an HTTPS proxy this is required for the Secure refresh cookie. See docs/console/installation.md#https-and-reverse-proxy.
-      INFRAMESH_TRUSTED_PROXIES: ${INFRAMESH_TRUSTED_PROXIES:-}
+      # Addresses whose X-Forwarded-* the Console honours: the HAProxy of this stack, plus INFRAMESH_TRUSTED_PROXIES - your own reverse proxy in
+      # front of it (comma-separated CIDR, /32 for one IP). See docs/console/installation.md#https-and-reverse-proxy.
+      INFRAMESH_TRUSTED_PROXIES: ${HAPROXY_IP:-172.30.251.10}/32${INFRAMESH_TRUSTED_PROXIES:+,${INFRAMESH_TRUSTED_PROXIES}}
+      # Inference listener, inside the Docker network only (not published). To serve inference from port 8080 instead set
+      # INFERENCE_LISTENER_ENABLED=false together with HAPROXY_INFERENCE_BACKEND=consoles.
+      INFERENCE_LISTENER_ENABLED: ${INFERENCE_LISTENER_ENABLED:-true}
+      INFERENCE_LISTENER_ADDRESS: 0.0.0.0
+      INFERENCE_LISTENER_PORT: 8081
       JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
       JWT_REFRESH_TOKEN_EXPRATION: ${JWT_REFRESH_TOKEN_EXPRATION:-1209600000}
       JWT_REFRESH_TOKEN_ABSOLUTE_EXPIRATION: ${JWT_REFRESH_TOKEN_ABSOLUTE_EXPIRATION:-2592000000}
@@ -104,13 +109,34 @@ services:
         condition: service_healthy
         required: false
     healthcheck:
-      # The Console has no dedicated health API. If the frontend entry page responds, it is up
-      # (a failed DB connection or migration prevents the application from starting at all).
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/"]
+      # Readiness: 200 when the Console has started completely and reaches its database. A Redis failure does not make it unhealthy.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/health/ready"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 60s
+    networks:
+      - default
+      - edge
+
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION:-3.2-alpine}
+    restart: unless-stopped
+    ports:
+      # Frontend, REST API, inference and the OUTBOUND Node WebSocket (/ws/v1/nodes/connect) all share this port.
+      - "${INFRA_CONSOLE_PORT:-8080}:8080"
+    environment:
+      HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
+      HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      HAPROXY_INFERENCE_BACKEND: ${HAPROXY_INFERENCE_BACKEND:-consoles_inference}
+    command: ["haproxy", "-f", "/usr/local/etc/haproxy/single.cfg"]
+    volumes:
+      - ./haproxy/single.cfg:/usr/local/etc/haproxy/single.cfg:ro
+    depends_on:
+      - console
+    networks:
+      edge:
+        ipv4_address: ${HAPROXY_IP:-172.30.251.10}
 
   postgres:
     image: postgres:16
@@ -146,6 +172,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+networks:
+  # PostgreSQL, Redis, Console (and your own containers next to them) - unchanged from earlier releases.
+  default:
+  # HAProxy - Console. Fixed subnet: the Console trusts X-Forwarded-* only from HAProxy's address.
+  edge:
+    ipam:
+      config:
+        - subnet: ${INFRAMESH_SUBNET:-172.30.251.0/24}
 
 volumes:
   postgres-data:
