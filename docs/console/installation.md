@@ -199,6 +199,22 @@ Where the proxy runs decides what to list:
 - **Proxy on the Docker host**: HAProxy sees the gateway address of the `edge` network (`172.30.251.1` by default). Then publish only on loopback (`INFRA_CONSOLE_PORT=127.0.0.1:8080` in `.env`; set `ALLOWED_ORIGIN_PATTERNS` too, its default is built from this value), so that nothing else reaches HAProxy through the same gateway address. Without a proxy of your own never list the gateway: Docker can show direct clients (IPv6, some Docker Desktop setups) under it too, and each of them could then set its own address.
 - Either way, make sure clients cannot reach `INFRA_CONSOLE_PORT` directly, bypassing your proxy (by default it is published on all host interfaces).
 
+#### IPv6 clients
+
+The Docker network of the stack is IPv4 only. IPv6 clients of `INFRA_CONSOLE_PORT` still get in, but Docker passes them on from the gateway address of the network, so they share one rate limit. To see their own addresses, give the network IPv6 in a `docker-compose.override.yml` (choose your own `fd..` prefix; HA stack: network `console-ha` with `172.30.250.0/24`, and add the file with `-f`):
+
+```yaml
+networks:
+  edge:
+    enable_ipv6: true
+    ipam:
+      config:      # replaces the list of the shipped file - keep the IPv4 subnet
+        - subnet: 172.30.251.0/24
+        - subnet: fd12:3456:789a::/64
+```
+
+and set `HAPROXY_BIND=:8080,[::]:8080` in `.env` (without it HAProxy refuses IPv6 clients on such a network). Then recreate the network with `docker compose down` and `docker compose up -d` (no `-v` - the data volumes stay). HAProxy keeps using IPv4 to the Console, so `INFRAMESH_TRUSTED_PROXIES` for the HAProxy of the stack does not change. List your own proxy with every address it connects from (`/32` and `/128`). The Console counts an IPv6 client by its `/64`.
+
 In the browser, tabs of the same Console coordinate sign-in, refresh and sign-out with the Web Locks API, which browsers only offer on secure origins (HTTPS or `localhost`). Over plain HTTP from another host the Console still works and resolves concurrent refreshes on the server side.
 
 ### One host name per independent Console
