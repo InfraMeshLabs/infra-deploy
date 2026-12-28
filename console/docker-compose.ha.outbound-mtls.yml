@@ -20,6 +20,7 @@ services:
     environment:
       HAPROXY_OUTBOUND_MTLS_ONLY: "true"
       HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT: ${HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT:-}
+      HAPROXY_OUTBOUND_MTLS_BIND: ${HAPROXY_OUTBOUND_MTLS_BIND:-:8443}
     volumes:
       - ./haproxy/outbound-mtls.cfg:/usr/local/etc/haproxy/outbound-mtls.cfg:ro
       - ${OUTBOUND_MTLS_CERT_DIR:-./outbound-mtls}:/usr/local/etc/haproxy/outbound-mtls:ro

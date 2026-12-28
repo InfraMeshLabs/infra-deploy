@@ -129,6 +129,8 @@ services:
     environment:
       HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
       HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      # Where HAProxy listens. ":8080,[::]:8080" = IPv6 clients too, on a Docker network with IPv6 (docs/console/installation.md).
+      HAPROXY_BIND: ${HAPROXY_BIND:-:8080}
       HAPROXY_INFERENCE_BACKEND: ${HAPROXY_INFERENCE_BACKEND:-consoles_inference}
     command: ["haproxy", "-f", "/usr/local/etc/haproxy/single.cfg"]
     volumes:

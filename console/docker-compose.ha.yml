@@ -130,6 +130,8 @@ services:
       # Leave both unset when clients connect to this HAProxy directly over HTTP (the default). See haproxy/haproxy.cfg.
       HAPROXY_FORWARDED_PROTO: ${HAPROXY_FORWARDED_PROTO:-http}
       HAPROXY_FORWARDED_PORT: ${HAPROXY_FORWARDED_PORT:-}
+      # Where HAProxy listens. ":8080,[::]:8080" = IPv6 clients too, on a Docker network with IPv6 (docs/console/installation.md).
+      HAPROXY_BIND: ${HAPROXY_BIND:-:8080}
       # consoles_inference (default) = the Consoles' inference listener; consoles = port 8080 (use with INFERENCE_LISTENER_ENABLED=false).
       HAPROXY_INFERENCE_BACKEND: ${HAPROXY_INFERENCE_BACKEND:-consoles_inference}
     volumes:

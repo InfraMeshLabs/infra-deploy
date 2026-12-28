@@ -18,6 +18,7 @@ services:
       - "${OUTBOUND_MTLS_PORT:-8443}:8443"
     environment:
       HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT: ${HAPROXY_OUTBOUND_MTLS_FORWARDED_PORT:-}
+      HAPROXY_OUTBOUND_MTLS_BIND: ${HAPROXY_OUTBOUND_MTLS_BIND:-:8443}
       # The normal entry point (single.cfg) refuses the OUTBOUND WebSocket - Nodes must use the mTLS entry point.
       HAPROXY_OUTBOUND_MTLS_ONLY: "true"
     volumes:
