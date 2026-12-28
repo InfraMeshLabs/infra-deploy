@@ -198,6 +198,8 @@ Up to 0.3.0 the Console published `INFRA_CONSOLE_PORT` itself. From 0.4.0 a smal
 
 **Files and image belong together.** The new `docker-compose.yml` needs image 0.4.0 or later: 0.3.0 has no inference listener, so inference would answer `503`. Change `INFRA_CONSOLE_VERSION` in `.env` in the same step.
 
+The 0.4.0 image is about 60 MB larger to download and starts faster. The program is no longer a single file: `/app` holds `infra-console.jar` and `lib/`. The command is the same; only a Dockerfile of your own that copies just the JAR out of the image has to copy both.
+
 Steps, from the `console/` directory:
 
 ```bash

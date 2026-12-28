@@ -170,7 +170,7 @@ ACL SETUSER monitoring on >CHANGE_ME_TOO -@all +ping +info +dbsize +slowlog|len
 
 The Console uses `X-Forwarded-*` headers to determine the original request scheme (which decides whether refresh token cookies get the `Secure` attribute) and the client IP (used by rate limiting), but only on connections that come directly from an address in `INFRAMESH_TRUSTED_PROXIES` (default: none). These headers from any other connection, and `Forwarded`, are ignored. When deploying the Console behind a reverse proxy:
 
-- List only the proxy's own address in `INFRAMESH_TRUSTED_PROXIES` (`/32`), never a network range.
+- List only the proxy's own address in `INFRAMESH_TRUSTED_PROXIES` (`/32`), never a network range. A value that trusts every address is reported with a warning at startup.
 - Restrict direct access to the Console port so that clients cannot bypass the reverse proxy.
 - Configure the reverse proxy to set `X-Forwarded-Proto: https` when it terminates TLS and to overwrite `X-Forwarded-*` values supplied by clients.
 
