@@ -156,7 +156,7 @@ The Redis of the HA stack writes an append-only file to the `redis-data` volume 
 - `SLOWLOG`, `MONITOR` and a memory dump of Redis can show tokens too. Do not attach them, or the append-only file, to a public issue. The Console does not write tokens to its logs, metrics or error answers.
 - Traffic between the Console and Redis is not encrypted by default. Keep Redis on a private network, as the bundled stack does. Keep the Console's Redis user separate from people and monitoring, see below.
 
-**A Redis user with only the rights the Console needs** (optional; verified with Redis 8.10.3 in HA mode: capacity, call recovery after a crash, Session Affinity, rate limiting and the restart guard, no denied command; without the guard the same line works without `+info`):
+**A Redis user with only the rights the Console needs** (optional; verified with Redis 8.10.3, 7.4 and 6.2 in HA mode: capacity, call recovery after a crash, Session Affinity, rate limiting and the restart guard, no denied command that matters - Redis 6.2 also refuses this user the optional `CLIENT` command and lists it in `ACL LOG`; without the guard the same line works without `+info`):
 
 ```
 ACL SETUSER console on >CHANGE_ME resetkeys resetchannels -@all +@read +@write +@scripting +@connection -@dangerous +time +info +config|get ~inframesh:*
