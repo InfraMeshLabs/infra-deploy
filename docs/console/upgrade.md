@@ -233,15 +233,15 @@ curl -fsS http://localhost:8080/api/health/ready
 docker compose stop console haproxy && docker compose rm -f haproxy
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE infra_mesh RENAME TO infra_mesh_v040" -c "CREATE DATABASE infra_mesh"'
 docker compose exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d infra_mesh' < backup.sql
-git checkout v0.3.0          # and INFRA_CONSOLE_VERSION=0.3.0 in .env
+git checkout v0.3.0          # then in .env: INFRA_CONSOLE_VERSION=0.3.0 and a new JWT_SECRET_KEY (see below)
 docker compose up -d
 docker network rm inframesh-console_edge
 ```
 
-**Close old sessions after going back to 0.3.0.** The backup brings back accounts as they were when it was taken: an account deleted, demoted or given a new password since then has its old role and old password again. 0.3.0 checks only the signature of an access token, so tokens issued before **and** after the upgrade work again for up to one hour (`JWT_EXPIRATION`), including those of users who had signed out, and refresh tokens from before the backup work until they expire (14 days by default). To end all of them at once, before `docker compose up -d`:
+**Close old sessions after going back to 0.3.0.** The backup brings back accounts as they were when it was taken: an account deleted, demoted or given a new password since then has its old role and old password again. 0.3.0 checks only the signature of an access token, so tokens issued before **and** after the upgrade work again for up to one hour (`JWT_EXPIRATION`), including those of users who had signed out, and refresh tokens from before the backup work until they expire (14 days by default). **These steps are part of the rollback**, not an option; the Console does not do them for you. Before `docker compose up -d`:
 
-1. Set a new `JWT_SECRET_KEY` in `.env` (`openssl rand -base64 48`). Everyone signs in again; nothing else depends on this key. Keep `ENCRYPTION_KEY` **unchanged**.
-2. After signing in, repeat the security changes made since the backup: deleted accounts, role and password changes, revoked API keys and Node credentials.
+1. Set a new `JWT_SECRET_KEY` in `.env` (`openssl rand -base64 48`). This ends every access and refresh token of both versions. Everyone signs in again, and the counters of failed sign-ins start from zero; API keys, Node credentials and connected Nodes are not affected. Keep `ENCRYPTION_KEY` **unchanged**.
+2. A new key ends tokens only. It does not undo what the backup restored, so after signing in, repeat the security changes made since the backup: deleted accounts, role and password changes, revoked API keys and Node credentials.
 
 ### Version policy
 

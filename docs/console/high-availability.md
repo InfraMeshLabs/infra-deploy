@@ -32,7 +32,7 @@ Not covered: Active-Active (both Consoles serving), high availability of Postgre
 
 ## Requirements
 
-- Both Consoles run the **same image version** and read the **same** `.env.ha`: `JWT_SECRET_KEY`, `ENCRYPTION_KEY` and the database credentials must be identical.
+- Both Consoles run the **same image version** and read the **same** `.env.ha`: `JWT_SECRET_KEY`, `ENCRYPTION_KEY` and the database credentials must be identical. With different `JWT_SECRET_KEY` values everyone is signed out at every takeover.
 - **PostgreSQL** with real sessions. The HA lock is a session advisory lock on a dedicated connection: do not put the Console behind a transaction-pooling proxy (for example PgBouncer in transaction mode).
 - **Redis** is required. The compose file fixes `WORKER_CAPACITY_MODE=REDIS`, `RATE_LIMIT_MODE=REDIS` and `INFRAMESH_SESSION_AFFINITY_ENABLED=true`; a Console in HA mode refuses to start with in-memory state.
 - **OUTBOUND Nodes** (Workers / Routers connecting over WebSocket) use `inframesh-node` **0.1.13 or later** — see [OUTBOUND Nodes](#outbound-nodes).
