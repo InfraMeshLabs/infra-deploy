@@ -238,6 +238,11 @@ docker compose up -d
 docker network rm inframesh-console_edge
 ```
 
+**Close old sessions after going back to 0.3.0.** The backup brings back accounts as they were when it was taken: an account deleted, demoted or given a new password since then has its old role and old password again. 0.3.0 checks only the signature of an access token, so tokens issued before **and** after the upgrade work again for up to one hour (`JWT_EXPIRATION`), including those of users who had signed out, and refresh tokens from before the backup work until they expire (14 days by default). To end all of them at once, before `docker compose up -d`:
+
+1. Set a new `JWT_SECRET_KEY` in `.env` (`openssl rand -base64 48`). Everyone signs in again; nothing else depends on this key. Keep `ENCRYPTION_KEY` **unchanged**.
+2. After signing in, repeat the security changes made since the backup: deleted accounts, role and password changes, revoked API keys and Node credentials.
+
 ### Version policy
 
 Two kinds of tags are published to `ghcr.io/inframeshlabs/infra-console`:
