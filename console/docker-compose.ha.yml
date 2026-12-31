@@ -83,6 +83,9 @@ x-console: &console
     INFERENCE_ADMISSION_STREAM_MAX_ACTIVE: ${INFERENCE_ADMISSION_STREAM_MAX_ACTIVE:-0}
     INFERENCE_ADMISSION_STREAM_TEAM_SHARE: ${INFERENCE_ADMISSION_STREAM_TEAM_SHARE:-1.0}
     INFERENCE_CLIENT_DISCONNECT_DETECTION: ${INFERENCE_CLIENT_DISCONNECT_DETECTION:-true}
+    REQUEST_LOG_QUEUE_MAX_RECORDS: ${REQUEST_LOG_QUEUE_MAX_RECORDS:-50000}
+    REQUEST_LOG_QUEUE_MAX_SIZE: ${REQUEST_LOG_QUEUE_MAX_SIZE:-32MB}
+    REQUEST_LOG_QUEUE_TTL: ${REQUEST_LOG_QUEUE_TTL:-1h}
     # Inference listener (default in the HA stack): HAProxy sends the inference API to port 8081 of the ACTIVE Console, which notices a client
     # that closes the connection before the response and cancels the Worker call. Same URLs, authentication, limits and errors as port 8080.
     # Inside the container network only (not published). To serve inference from port 8080 instead, set INFERENCE_LISTENER_ENABLED=false

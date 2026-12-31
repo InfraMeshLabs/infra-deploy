@@ -91,6 +91,9 @@ services:
       INFERENCE_ADMISSION_STREAM_MAX_ACTIVE: ${INFERENCE_ADMISSION_STREAM_MAX_ACTIVE:-0}
       INFERENCE_ADMISSION_STREAM_TEAM_SHARE: ${INFERENCE_ADMISSION_STREAM_TEAM_SHARE:-1.0}
       INFERENCE_CLIENT_DISCONNECT_DETECTION: ${INFERENCE_CLIENT_DISCONNECT_DETECTION:-true}
+      REQUEST_LOG_QUEUE_MAX_RECORDS: ${REQUEST_LOG_QUEUE_MAX_RECORDS:-50000}
+      REQUEST_LOG_QUEUE_MAX_SIZE: ${REQUEST_LOG_QUEUE_MAX_SIZE:-32MB}
+      REQUEST_LOG_QUEUE_TTL: ${REQUEST_LOG_QUEUE_TTL:-1h}
       # Self sign-up on the login page. false = nobody can create new accounts (no administrator account creation); existing accounts still sign in. Console 0.4.0+.
       SIGNUP_ENABLED: ${SIGNUP_ENABLED:-true}
       # Opt-in check for new Console releases (the Console's only outbound call, to api.github.com). Console 0.4.0+.

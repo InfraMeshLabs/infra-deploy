@@ -214,6 +214,7 @@ curl -fsS http://localhost:8080/api/health/ready
 
 - **No `docker compose down` is needed.** PostgreSQL and Redis are not recreated, and the network they are in does not change; HAProxy and the Console get a second one. Measured on one machine with a small database: 8.5 s without answers (the Console restart), DIRECT and OUTBOUND Workers served again after 8-10 s. OUTBOUND Nodes reconnect by themselves, also on SDK 0.1.14. A large database adds the time of its migrations - see the release notes.
 - Users sign in once more: access tokens of 0.3.0 are not accepted by 0.4.0.
+- Request Logs (the numbers on the dashboard) are written about 0.2 seconds after the answer and can be lost when the Console is killed; see [Request Logs](configuration.md#request-logs). Stop the Console with `docker stop` / `docker compose stop`, not `docker kill`.
 - **Check before**, only if it applies to you:
 
 | You have | Do |

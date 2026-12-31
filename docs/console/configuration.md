@@ -103,6 +103,9 @@ Important:
 | `REQUEST_LOG_RETENTION_ENABLED` | `true` | Deletes Request Logs older than the retention period every day at 03:00 in the Console JVM's default timezone. The Compose configuration does not set a timezone explicitly. |
 | `REQUEST_LOG_RETENTION_DAYS` | `30` | Request Log retention period (days, 1 or more) |
 | `REQUEST_LOG_RETENTION_BATCH_SIZE` | `1000` | Maximum Request Log rows deleted per transaction. A run repeats batches until no expired rows remain (up to 1,000 batches); anything left is deleted at the next run. |
+| `REQUEST_LOG_QUEUE_MAX_RECORDS` | `50000` | Most Request Log entries kept in memory until they are written (see [Request Logs](#request-logs)). Beyond it new entries are dropped and counted. 1 to 1000000. Console 0.4.0+. |
+| `REQUEST_LOG_QUEUE_MAX_SIZE` | `32MB` | Most memory these entries may use (an estimate, about 370 bytes each). `1KB` to less than `1GB`. Console 0.4.0+. |
+| `REQUEST_LOG_QUEUE_TTL` | `1h` | An entry that could not be written for this long is dropped. `1s` to `24h`. Console 0.4.0+. |
 
 OUTBOUND send limits that apply with the defaults. The image passes no JVM memory options, so the maximum heap is 25% of the container memory, slightly less with fewer than two CPUs (measured):
 
@@ -128,13 +131,25 @@ The Console needs PostgreSQL for every request except `/api/health/live`: it che
 | PostgreSQL | New requests |
 |---|---|
 | Stopped, restarting or refusing connections | Up to 128 wait for up to 10 seconds, so most requests get through a restart of a few seconds. After that all but one fail at once until the database is back. |
-| Accepts connections but does not answer, or a long lock blocks the Console's queries | After 10 seconds without progress at most 64 requests wait (up to 30 seconds) and the others fail at once. Queries that were already sent also end after 10 seconds, except management changes and request log entries: those wait for `SPRING_DB_SOCKET_TIMEOUT`. |
+| Accepts connections but does not answer, or a long lock blocks the Console's queries | After 10 seconds without progress at most 64 requests wait (up to 30 seconds) and the others fail at once. Queries that were already sent also end after 10 seconds, except management changes: those wait for `SPRING_DB_SOCKET_TIMEOUT`. |
 | Slow | Requests get slower but do not fail for this reason. |
 
 - When 128 requests are already waiting and none of them has got a connection for 1 second, further requests fail at once. This keeps `/api/health/live` answering.
 - Inference, sign-in and Node registration answer `503 CONSOLE_DATABASE_UNAVAILABLE` (0.3.0: `500 COMMON_INTERNAL_ERROR`) without `Retry-After`, only when no Worker was called. The metric `inframesh_database_unavailable_total` counts them. OpenAI SDKs retry it twice by default, which covers a few seconds. A failed **change** (`500` or `503`) may have been stored: check before you repeat it. Screens and management APIs answer `503 AUTH_SESSION_CHECK_UNAVAILABLE`, `/api/health/ready` `503`. The Console reconnects by itself, normally within 5 seconds; no restart is needed. With high availability the ACTIVE also gives up its role, see [High Availability](high-availability.md).
-- Requests that a Worker was already running are not cancelled. Their answer can be up to 30 seconds late, because the Console waits to write the request log. If the database does not come back in that time, the client still gets the answer but **that request log entry is missing**.
+- Requests that a Worker was already running are not cancelled and are answered as usual. Their Request Log entries wait in memory and are written when the database is back, see [Request Logs](#request-logs).
+- A slow database does not take every request thread: at most 64 requests at a time look up their API key and the others wait their turn without a thread, in the order they arrived. `/api/health/live` keeps answering. They are not refused for this.
 - Console 0.3.0 let every inference request wait 30 seconds. With more than 200 requests at a time even `/api/health/live` did not answer for that long.
+
+## Request Logs
+
+A finished inference leaves one Request Log entry: organization, team, member, API key, Worker, success and latency - never the prompt or the answer. The dashboard uses them for request counts, success rate and average latency. Since Console 0.4.0 the entries are written in the background, in batches about every 0.2 seconds:
+
+- The answer does not wait for the database, and the dashboard shows a request a moment later (at most about 0.2 seconds plus the write).
+- While the database is away the entries wait in memory and are written with their original time when it is back. Limits: `REQUEST_LOG_QUEUE_MAX_RECORDS`, `REQUEST_LOG_QUEUE_MAX_SIZE`, `REQUEST_LOG_QUEUE_TTL`.
+- **Entries can be lost**: when a limit is reached, when the Console process is killed (`docker kill`, out of memory, power loss) and, in a high availability setup, when the ACTIVE loses its role with entries still waiting. After `docker stop` the Console writes what is left for up to 5 seconds; if the database is away at that moment, those entries are lost. Stopping then takes about 25 seconds, and Docker kills the process after 10 by default: use `docker compose stop -t 60` if you want the number in the log. An entry is not stored twice.
+- `inframesh_request_log_lost_total{reason}` and the log count every loss except one: after a kill nobody knows how many entries were waiting.
+- Do not use Request Logs for billing, quotas or as an audit trail. Audit Logs are separate and are not affected.
+- Watch `inframesh_request_log_queue_records`, `inframesh_request_log_queue_oldest_age_seconds` and `inframesh_request_log_lost_total`.
 
 ## Inference listener (Console 0.4.0+)
 
