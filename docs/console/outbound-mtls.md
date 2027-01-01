@@ -67,7 +67,7 @@ The SDK refuses to start when `ssl-bundle` is set but `console-url` is not `http
 - **Server certificate:** replace `server.pem`, then `docker compose kill -s USR2 haproxy`. New connections get the new certificate immediately. Connected Nodes stay on their existing TLS session until they reconnect; no Node restart is needed as long as the new certificate chains to the CA in their trust store.
 - **Client CA:** to switch CAs without an outage, put both the old and the new CA in `client-ca.pem`, reload, move the Nodes to certificates from the new CA, then remove the old CA and reload again.
 - **Node certificate:** replace the files on the Node and restart it (the SDK reads the bundle at start).
-- `docker compose restart haproxy` also works, but it drops every connection; the Nodes reconnect within seconds.
+- `docker compose restart -t 5 haproxy` also works, but it drops every connection; the Nodes reconnect within seconds.
 
 ### Revocation
 

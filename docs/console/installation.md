@@ -16,6 +16,7 @@ Docker is the current official way to run the Console (Docker-first). Native sta
 ## Requirements
 
 - Docker Engine with Docker Compose v2 (`docker compose`)
+- At least 1 GiB of memory for the Console container; 2 GiB or more is recommended. If you set a memory limit, do not go below that: with 512 MiB the Console starts, but Docker kills and restarts it under load.
 - Network access to `ghcr.io` and Docker Hub to pull images
 
 Not required: an `infra-console` checkout, Java, Node.js, Gradle, a Docker build, `docker login ghcr.io`, or a GitHub Personal Access Token. The Console image is public:
@@ -269,7 +270,7 @@ Make sure the command finishes without errors before treating `backup.sql` as a 
 Restore into an empty database (for example on a new host with a fresh `postgres-data` volume), before the Console has started for the first time:
 
 - Do not start the Console before restoring. The Console runs Flyway migrations on startup and creates its tables, so the restore would then conflict with them. Use `docker compose up -d postgres`, which starts only PostgreSQL.
-- Do not restore into a database that already contains data.
+- Do not restore into a database that already contains data, and never while a Console is running: stop it first (`docker compose stop console`). A running Console keeps writing, and its writes and the restore disturb each other.
 - Run the commands in the directory that contains `backup.sql`, or adjust the path.
 
 ```bash

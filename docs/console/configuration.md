@@ -137,8 +137,25 @@ The Console needs PostgreSQL for every request except `/api/health/live`: it che
 - When 128 requests are already waiting and none of them has got a connection for 1 second, further requests fail at once. This keeps `/api/health/live` answering.
 - Inference, sign-in and Node registration answer `503 CONSOLE_DATABASE_UNAVAILABLE` (0.3.0: `500 COMMON_INTERNAL_ERROR`) without `Retry-After`, only when no Worker was called. The metric `inframesh_database_unavailable_total` counts them. OpenAI SDKs retry it twice by default, which covers a few seconds. A failed **change** (`500` or `503`) may have been stored: check before you repeat it. Screens and management APIs answer `503 AUTH_SESSION_CHECK_UNAVAILABLE`, `/api/health/ready` `503`. The Console reconnects by itself, normally within 5 seconds; no restart is needed. With high availability the ACTIVE also gives up its role, see [High Availability](high-availability.md).
 - Requests that a Worker was already running are not cancelled and are answered as usual. Their Request Log entries wait in memory and are written when the database is back, see [Request Logs](#request-logs).
-- A slow database does not take every request thread: at most 64 requests at a time look up their API key and the others wait their turn without a thread, in the order they arrived. `/api/health/live` keeps answering. They are not refused for this.
+- A slow database does not take every request thread: only a few requests at a time (the size of the connection pool plus 6) look up their API key and the others wait their turn without a thread, in the order they arrived. `/api/health/live` keeps answering and the management screens do not have to wait behind them. Waiting ends with `503 CONSOLE_INFERENCE_BUSY` when too many wait (512 with a 256 MB heap, 1,024 with 512 MB, 8,192 from 4 GB), and with `504 INFERENCE_DEADLINE_EXCEEDED` after `INFERENCE_DEADLINE`.
+- Workers stay available after a long outage. The Console keeps the last health report it received from each OUTBOUND Worker while it cannot store it, so a Worker that kept reporting takes requests as soon as the database is back.
 - Console 0.3.0 let every inference request wait 30 seconds. With more than 200 requests at a time even `/api/health/live` did not answer for that long.
+
+## Stopping the Console
+
+`docker compose stop`, `down`, `restart` and an `up -d` that replaces the container send `SIGTERM`. The Console then takes no new requests, waits up to 30 seconds for running ones, writes the request logs that are left and exits. The Compose files give it 90 seconds (`stop_grace_period: 90s`) before Docker kills the process:
+
+| When it is stopped | It takes about |
+|---|---|
+| Idle | 1 second |
+| Requests are running | As long as they need, at most 35 seconds. Requests that need longer are cut |
+| ... and the database does not answer | Up to 70 seconds |
+
+HAProxy stops at the same time. It takes no new connections, but running requests are answered through it (`stop_grace_period: 40s`). In a high availability setup, a request that waits for an OUTBOUND Node ends with `502` instead.
+
+To restart **only** HAProxy, use `docker compose restart -t 5 haproxy`. Without `-t` it waits the full 40 seconds for the connections of OUTBOUND Nodes, and nothing is served meanwhile.
+
+If you start the image without these Compose files, set the same: `docker run --stop-timeout 90 ...`, or `terminationGracePeriodSeconds: 90` in Kubernetes. Docker's default of 10 seconds cuts every request that runs longer than that. `docker kill`, `docker stop -t 0` and a crash end everything at once: running requests fail and waiting request logs are lost without a count.
 
 ## Request Logs
 
@@ -146,7 +163,8 @@ A finished inference leaves one Request Log entry: organization, team, member, A
 
 - The answer does not wait for the database, and the dashboard shows a request a moment later (at most about 0.2 seconds plus the write).
 - While the database is away the entries wait in memory and are written with their original time when it is back. Limits: `REQUEST_LOG_QUEUE_MAX_RECORDS`, `REQUEST_LOG_QUEUE_MAX_SIZE`, `REQUEST_LOG_QUEUE_TTL`.
-- **Entries can be lost**: when a limit is reached, when the Console process is killed (`docker kill`, out of memory, power loss) and, in a high availability setup, when the ACTIVE loses its role with entries still waiting. After `docker stop` the Console writes what is left for up to 5 seconds; if the database is away at that moment, those entries are lost. Stopping then takes about 25 seconds, and Docker kills the process after 10 by default: use `docker compose stop -t 60` if you want the number in the log. An entry is not stored twice.
+- **Entries can be lost**: when a limit is reached, when the Console process is killed (`docker kill`, out of memory, power loss) and, in a high availability setup, when the ACTIVE loses its role with entries still waiting. After `docker stop` the Console writes what is left for up to 5 seconds; if the database is away at that moment, those entries are lost and their number is in the log. An entry is not stored twice.
+- Writing is rarely the limit: on one laptop 4,000 entries per second were written without a growing queue, and 50,000 waiting entries were written in about 2 seconds. When inference works but `request_log` cannot be written (for example a table lock), the default queue holds 50,000 entries: about 50 seconds at 1,000 requests per second.
 - `inframesh_request_log_lost_total{reason}` and the log count every loss except one: after a kill nobody knows how many entries were waiting.
 - Do not use Request Logs for billing, quotas or as an audit trail. Audit Logs are separate and are not affected.
 - Watch `inframesh_request_log_queue_records`, `inframesh_request_log_queue_oldest_age_seconds` and `inframesh_request_log_lost_total`.

@@ -14,6 +14,9 @@ services:
     # Official public image. No build, no registry login required.
     image: ghcr.io/inframeshlabs/infra-console:${INFRA_CONSOLE_VERSION:-0.4.0}
     restart: unless-stopped
+    # How long docker compose stop / down / restart / up -d (replacement) waits before it kills the process. Docker's default of 10 seconds is too
+    # short for running inference (the Console waits up to 30 seconds for it) and for request logs that are not stored yet.
+    stop_grace_period: 90s
     # No published port - clients and Nodes go through HAProxy below.
     extra_hosts:
       # Lets the Console reach runtimes on the Docker host (Ollama, vLLM, ...) at
@@ -138,8 +141,9 @@ services:
     command: ["haproxy", "-f", "/usr/local/etc/haproxy/single.cfg"]
     volumes:
       - ./haproxy/single.cfg:/usr/local/etc/haproxy/single.cfg:ro
-    depends_on:
-      - console
+    # Stopped together with the Console: HAProxy takes no new connections but keeps running requests until they are answered. Docker's default
+    # of 10 seconds would cut them. "docker compose restart -t 5 haproxy" restarts only HAProxy without waiting for connected Nodes.
+    stop_grace_period: 40s
     networks:
       edge:
         ipv4_address: ${HAPROXY_IP:-172.30.251.10}

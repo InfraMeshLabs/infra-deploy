@@ -383,7 +383,7 @@ pg_dump -h <host> -U infra_mesh -d infra_mesh -Fc -f inframesh-$(date +%Y%m%d).d
 cp -p ~/.inframesh/config/standalone.yml ~/inframesh-standalone-$(date +%Y%m%d).yml
 ```
 
-To restore, create an empty database, restore the dump into it **before** the Console starts against it, and put the matching `config/standalone.yml` (or `config/secrets.yml`) back:
+To restore, stop the Console, create an empty database, restore the dump into it **before** the Console starts against it, and put the matching `config/standalone.yml` (or `config/secrets.yml`) back:
 
 ```bash
 pg_restore -h <host> -U infra_mesh -d infra_mesh --no-owner inframesh-20260101.dump
