@@ -134,13 +134,33 @@ The Console needs PostgreSQL for every request except `/api/health/live`: it che
 | Accepts connections but does not answer, or a long lock blocks the Console's queries | After 10 seconds without progress at most 64 requests wait (up to 30 seconds) and the others fail at once. Queries that were already sent also end after 10 seconds, except management changes: those wait for `SPRING_DB_SOCKET_TIMEOUT`. |
 | Slow | Requests get slower but do not fail for this reason. |
 
+`INFERENCE_DEADLINE` also covers the time an inference request waits for the database, both for a connection and for the answer to a query. When the budget ends first, the answer is `504 INFERENCE_DEADLINE_EXCEEDED`, no further query is sent and no Worker is called. Each query gets at least 1 second, so a very short budget can be exceeded by up to about 1 second.
+
 - When 128 requests are already waiting and none of them has got a connection for 1 second, further requests fail at once. This keeps `/api/health/live` answering.
 - Inference, sign-in and Node registration answer `503 CONSOLE_DATABASE_UNAVAILABLE` (0.3.0: `500 COMMON_INTERNAL_ERROR`) without `Retry-After`, only when no Worker was called. The metric `inframesh_database_unavailable_total` counts them. OpenAI SDKs retry it twice by default, which covers a few seconds. A failed **change** (`500` or `503`) may have been stored: check before you repeat it. Screens and management APIs answer `503 AUTH_SESSION_CHECK_UNAVAILABLE`, `/api/health/ready` `503`. The Console reconnects by itself, normally within 5 seconds; no restart is needed. With high availability the ACTIVE also gives up its role, see [High Availability](high-availability.md).
 - Requests that a Worker was already running are not cancelled and are answered as usual. Their Request Log entries wait in memory and are written when the database is back, see [Request Logs](#request-logs).
 - A slow database does not take every request thread: only a few requests at a time (the size of the connection pool plus 6) look up their API key and the others wait their turn without a thread, in the order they arrived. `/api/health/live` keeps answering and the management screens do not have to wait behind them. Waiting ends with `503 CONSOLE_INFERENCE_BUSY` when too many wait (512 with a 256 MB heap, 1,024 with 512 MB, 8,192 from 4 GB), and with `504 INFERENCE_DEADLINE_EXCEEDED` after `INFERENCE_DEADLINE`. The time spent waiting counts towards that budget.
-- Request bodies of inference calls share one memory limit: a third of the maximum heap without 96 MB, at least 16 MB. Beyond it a request gets `503 CONSOLE_INFERENCE_BUSY`. Bodies up to 64 KB are still accepted until twice the limit, and one body alone is always accepted. The metric `inframesh.inference.body.used` shows the bytes in use. This is not a limit for the whole JVM: give the Console more memory when many clients send images or long prompts at the same time.
 - Workers stay available after a long outage. The Console keeps the last health report it received from each OUTBOUND Worker while it cannot store it, so a Worker that kept reporting takes requests as soon as the database is back.
 - Console 0.3.0 let every inference request wait 30 seconds. With more than 200 requests at a time even `/api/health/live` did not answer for that long.
+
+## Request bodies
+
+A request holds a web server thread only after its whole body has arrived, on both ports. A client that announces a body and never sends it costs a connection, not a thread.
+
+| Where | Rule | Answer |
+|---|---|---|
+| HAProxy, everything except the inference API and `GET` | The body, or its first 16 KB, must arrive within 10 seconds | `408` |
+| HAProxy, `POST /api/auth/login`, `/api/auth/signup`, `/api/auth/refresh`, `/api/auth/logout`, `/api/v1/nodes/register` | At most 8 KB. Valid requests need a few hundred bytes | `413` |
+| Console, sign-in, sign-up and node registration | At most 64 KB, also without HAProxy | `413` |
+| Console, inference API | At most `INFERENCE_MAX_REQUEST_BODY_SIZE` | `413` |
+| Console, every API | No data for 18 seconds (2 seconds less than `server.tomcat.connection-timeout`). A slow body that keeps arriving has no total limit | `400` |
+| Console, every API | Together the bodies use at most a third of the maximum heap without 96 MB, at least 16 MB. Bodies up to 64 KB are accepted until twice that | `503 CONSOLE_INFERENCE_BUSY` |
+
+- The two HAProxy answers are HAProxy's own short HTML pages, not the JSON errors of the Console. Inference requests, WebSockets, the mTLS port and every response pass through HAProxy as before. Nothing is buffered there beyond those 16 KB.
+- Converting a JSON body needs several times its size for a moment. The Console therefore converts only as many large bodies at a time as fit in memory; the others wait, and that time counts towards `INFERENCE_DEADLINE`. A body that could not fit even alone gets `503 CONSOLE_INFERENCE_BUSY`.
+- Metrics: `inframesh.inference.body.used` (bytes in use), `inframesh.inference.body.converting` (bytes being converted), `inframesh.http.body.receiving` (requests whose body has not arrived yet).
+- This is not a limit for the whole JVM. Tested with a container limit of 1 GiB (heap 248 MiB) and 2 GiB. **512 MiB is not enough**: the container is killed under load. With little memory fewer large requests run at the same time: of 40 simultaneous requests with 9.3 MB each, 6 were accepted with a 256 MB heap and 34 with 1 GB. Give the Console more memory when many clients send images or long prompts at once.
+- These rules keep slow and large bodies from taking threads and memory. They do not stop a flood of connections or requests from many addresses. Limit that in front of the Console.
 
 ## Stopping the Console
 
